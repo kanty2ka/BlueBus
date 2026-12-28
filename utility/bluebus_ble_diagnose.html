@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'">
+<title>BlueBus · BLE-Diagnose für Android</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#11293d;--muted:#465f72;--blue:#065bc7;--line:#d3dfe9}
+body{margin:0;background:#f3f6fa;color:var(--ink);font:16px/1.53 system-ui,sans-serif}
+main,header>div{max-width:900px;margin:auto;padding:0 24px}
+header{background:#102e48;color:white}
+header>div{display:flex;align-items:center;justify-content:space-between;min-height:64px}
+.brand,.privacy{display:flex;align-items:center;gap:10px}
+.brand{font-size:21px;font-weight:720;letter-spacing:-.7px}
+.privacy{color:#c3efea;font-size:14px}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.16;letter-spacing:-1px;margin:29px 0 10px}
+h2{font-size:21px;line-height:1.25;margin:0 0 10px}
+p{margin:6px 0 14px;color:var(--muted)}
+section,details{margin-top:19px;border:1px solid var(--line);border-radius:14px;background:white;padding:22px}
+.inputs{display:grid;grid-template-columns:1fr 1.45fr;gap:22px}
+label,summary{font-weight:650}
+input{display:block;width:100%;margin:7px 0 4px;min-width:0;height:46px;color:var(--ink);background:#fafcfe;border:1px solid #90a9bc;border-radius:7px;padding:8px 11px;font:inherit}
+input[type=text]{font-family:ui-monospace,monospace;text-transform:uppercase}
+input[type=file]{padding:4px 8px 4px 4px;font-size:14px}
+input::file-selector-button{margin-right:8px;padding:8px 10px;border:0;border-radius:4px;font-weight:600;cursor:pointer;background:#e0eaf4;color:var(--ink)}
+small,.note{font-size:14px;color:var(--muted)}
+.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:18px}
+button{color:white;background:var(--blue);font:600 15px system-ui,sans-serif;cursor:pointer;border:0;border-radius:7px;padding:12px 19px}
+button:hover{background:#054798}
+button.alt{color:var(--blue);background:#edf4fe}
+button.alt:hover{background:#dbeaff}
+button:disabled{opacity:.55;cursor:progress}
+:focus-visible{outline:3px solid #d87e00;outline-offset:3px}
+#result{border-top:4px solid #118074}
+#err{color:#963f08;background:#fff2df;padding:12px;border-radius:7px;margin:15px 0 0}
+#partial{color:#874100}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;line-height:1.6;background:#f2f6fa;padding:14px;border:1px solid var(--line);border-radius:7px;color:#0c3755;font-size:14px}
+details{padding:16px 21px}
+summary{cursor:pointer;color:#153f67}
+li+li{margin-top:8px}
+ol{padding-left:24px}
+footer{padding:17px 3px 36px;font-size:13px;color:#526b81}
+@media(max-width:680px){main,header>div{padding:0 15px}.inputs{grid-template-columns:minmax(0,1fr);gap:14px}section,details{padding:16px}.privacy{font-size:12px;gap:6px}.brand{font-size:18px}.actions{gap:7px}button{padding:11px 12px}}
+</style>
+</head>
+<body>
+<header><div>
+<span class="brand"><svg width="26" height="32" viewBox="0 0 26 32" fill="none" stroke="#77d1ff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8l17 15-9 7V2l9 7L4 24"/></svg>BlueBus</span>
+<span class="privacy"><svg width="15" height="17" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="2" y="7" width="12" height="9" rx="2"/><path d="M5 7V5a3 3 0 016 0v2"/></svg>Auswertung auf diesem Gerät</span>
+</div></header>
+<main>
+<h1>Welche BLE-Dienste sieht Android?</h1>
+<p>Prüfe, ob der BM83 beim Verbindungsaufbau den Dienst für die BlueBus-Datenübertragung meldet. Die Datei bleibt im Browser. Du kannst die Seite offline nutzen.</p>
+<details>
+<summary>So erstellst du ein Bluetooth-Protokoll unter Android</summary>
+<ol>
+<li>Trenne andere Bluetooth-Geräte für den Test. Halte den Mitschnitt kurz, da er private Daten enthalten kann.</li>
+<li>Suche in den Einstellungen nach „Entwickleroptionen“. Falls der Eintrag fehlt, öffne bei OPPO unter ColorOS <strong>Über das Gerät → Version</strong>. Tippe siebenmal auf „Versionsnummer“ oder „Buildnummer“ und bestätige bei Bedarf die Displaysperre. Die Bezeichnungen hängen von der ColorOS-Version ab. USB-Debugging ist nicht erforderlich.</li>
+<li>Suche in den Entwickleroptionen nach „Bluetooth-HCI“ oder „Snoop“. Wähle die vollständige Aufzeichnung („Aktiviert“) und schalte danach Bluetooth aus und wieder ein.</li>
+<li>Starte BLE über das MID oder per USB mit <code>BT BLE CONN</code>. Verbinde in nRF Connect nur <code>BLE_BM83SDK</code>. Führe einmal „Discover services“ aus, falls die automatische Suche ausgeschaltet ist. Warte auf das Ergebnis und trenne die Verbindung.</li>
+<li>Wähle in den Entwickleroptionen <strong>Fehlerbericht erstellen → Vollständiger Bericht</strong>, sofern verfügbar. Öffne die Benachrichtigung zum fertigen Bericht und speichere das ZIP lokal. <strong>Erst danach</strong> die HCI-Aufzeichnung ausschalten und Bluetooth erneut starten. Übertrage das ZIP bei Bedarf per USB auf deinen PC.</li>
+<li>Wähle unten das ZIP oder die darin enthaltene Datei <code>btsnoop_hci.log</code>. Sie liegt häufig unter <code>FS/data/misc/bluetooth/logs/</code>. Manche Geräte legen dem Bericht keine HCI-Datei bei. Fehlt die Option für den Fehlerbericht, genügen zunächst die ColorOS- und Android-Version.</li>
+</ol>
+<strong>Behalte das ZIP und das HCI-Protokoll bei dir. Teile nur die Zusammenfassung.</strong>
+</details>
+<section>
+<div class="inputs">
+<div><label for="peer">BLE-Adresse</label>
+<input id="peer" type="text" autocomplete="off" spellcheck="false" maxlength="24" placeholder="AA:BB:CC:DD:EE:FF" aria-describedby="hint">
+<small id="hint">Aus dem Scanner von nRF Connect</small></div>
+<div><label for="log">Android-Fehlerbericht oder HCI-Datei</label>
+<input id="log" type="file" aria-describedby="types">
+<small id="types">ZIP oder BTSnoop H4 · bis 96 MiB pro HCI-Datei</small></div>
+</div>
+<div class="actions">
+<button type="button" id="run">Lokal auswerten</button>
+<button type="button" class="alt" id="clear">Zurücksetzen</button>
+</div>
+<p hidden id="err" role="alert"></p>
+</section>
+<section hidden id="result" aria-live="polite">
+<h2 id="verdict"></h2>
+<p id="advice"></p>
+<p hidden id="partial">Der Mitschnitt ist möglicherweise unvollständig. Fehlende Einträge sind kein Beleg dafür, dass ein Dienst fehlt.</p>
+<pre id="report" tabindex="0"></pre>
+<div class="actions"><button type="button" id="copy">Zusammenfassung kopieren</button><small id="copied" role="status"></small></div>
+</section>
+<details>
+<summary>Was bedeutet das Ergebnis?</summary>
+<p>Die Auswertung betrachtet die letzte passende BLE-Verbindung als Android-Client und den Standardkanal für ATT (CID 4). Ein Treffer bei FE7D belegt die Antwort mit der passenden 128-Bit-UUID. Die App kann anschließend trotzdem eine leere Liste anzeigen.</p>
+<p>Ein Suchende mit 0x0A ist bei einer Bereichssuche üblich. Bei anderen Fehlern zeigt der Pfeil den angefragten Befehl und den ATT-Fehlercode. Eine ausstehende Anfrage kann auch durch das Ende des Mitschnitts entstehen.</p>
+<p>Andere Kanäle wie EATT, gekürzte Aufzeichnungen und fehlende Verbindungsereignisse können die Aussagekraft begrenzen. Aus dem Mitschnitt allein lässt sich der Zustand des Android-Cache nicht ablesen.</p>
+</details>
+<footer>Die Zusammenfassung enthält Zähler, Zeitabstände und Protokollcodes. Adressen, Gerätenamen, Dateinamen und Inhalte der übertragenen Nachrichten bleiben außen vor.</footer>
+</main>
+<script>
+"use strict";
+// Android BTSnoop (H4). Limit output to discovery metadata for one selected LE peer.
+// Do not display or copy raw packets, characteristic values, file names or addresses.
+class Diagnostic extends Error {}
+function check(ok, text) { if (!ok) throw new Diagnostic(text); }
+const le16 = (p, i) => p[i] | (p[i + 1] << 8);
+const hex = n => n.toString(16).padStart(2, "0").toUpperCase();
+const reversed = p => Array.from(p, hex).reverse().join("");
+const target = "49535343FE7D4AE58FA99FAFD205E455";
+const txUuid = "495353431E4D4BD9BA6123C647249616";
+const rxUuid = "49535343884143F4A8D4ECBE34729BB3";
+const newSession = (id, time) => ({
+  id, time, att: 0, groups: 0, replies: 0, services: 0, chars: 0, ends: 0,
+  first: null, gap: 0, mtu: null, found: false, info: false, tx: false, rx: false,
+  request: null, ext: new Set(), extReads: 0, badSize: 0, errors: [],
+  fragments: [null, null], disconnected: false
+});
+const pairs = new Map([[2,3],[4,5],[6,7],[8,9],[10,11],[12,13],[14,15],[16,17],[32,33]]);
+
+function att(s, p, incoming, time) {
+  if (!p.length) { s.gap++; return; }
+  s.att++;
+  const op = p[0];
+  if (!incoming) {
+    // At most one outstanding client request on the fixed ATT bearer.
+    if (!pairs.has(op)) return;
+    if (s.request) s.gap++;
+    const type = p.length >= 7 ? le16(p, 5) : 0;
+    const primary = (op === 16 || op === 6) && type === 0x2800;
+    if (primary) {
+      s.groups++;
+      if (s.first === null) s.first = Math.round(Number(time - s.time) / 1000);
+    }
+    const exact = primary && op === 6 && p.length === 23 && reversed(p.subarray(7)) === target;
+    const ext = op === 10 && p.length === 3 && s.ext.has(le16(p, 1));
+    if (op === 2 && p.length === 3 && !s.mtu) {
+      const offer = le16(p,1);
+      if (offer >= 23 && offer <= 517) s.mtu = {offer, before: s.first === null, answer: null};
+    }
+    s.request = {op, type, primary, exact, ext};
+    return;
+  }
+  const r = s.request;
+  if (!r) return;
+  if (op === 1) {
+    if (p.length !== 5 || p[1] !== r.op) { s.gap++; return; }
+    s.request = null;
+    // Attribute Not Found normally terminates each range search.
+    if (p[4] === 10 && [4,6,8,16].includes(r.op)) {
+      if (r.primary) s.ends++;
+    } else if (s.errors.length < 8) {
+      s.errors.push("0x" + hex(r.op) + (r.ext ? " (2900)" : "") + " → 0x" + hex(p[4]));
+    }
+    return;
+  }
+  if (op !== pairs.get(r.op)) return;
+  s.request = null;
+  if (op === 3 && p.length === 3 && s.mtu && !s.mtu.answer) {
+    const answer = le16(p,1);
+    if (answer >= 23 && answer <= 517) s.mtu.answer = answer;
+    return;
+  }
+  if (op === 11 && r.ext) {
+    s.extReads++;
+    if (p.length !== 3) s.badSize++;
+    return;
+  }
+  if (op === 7 && r.primary) {
+    if (p.length < 5 || (p.length - 1) % 4) { s.gap++; return; }
+    s.replies++;
+    s.services += (p.length - 1) / 4;
+    if (r.exact) s.found = true;
+    return;
+  }
+  let width, offset;
+  if (op === 17 && r.primary) {
+    width = p[1]; offset = 4;
+  } else if (op === 9 && r.type === 0x2803) {
+    width = p[1]; offset = 5;
+  } else if (op === 5) {
+    width = p[1] === 1 ? 4 : p[1] === 2 ? 18 : 0; offset = 2;
+  } else return;
+  if (![2,16].includes(width - offset) || p.length < width + 2 || (p.length - 2) % width) {
+    s.gap++;
+    return;
+  }
+  if (op === 17) s.replies++;
+  for (let i = 2; i < p.length; i += width) {
+    const uuid = reversed(p.subarray(i + offset, i + width));
+    if (op === 17) {
+      s.services++;
+      if (uuid === target) s.found = true;
+      if (uuid === "180A") s.info = true;
+    } else if (op === 9) {
+      s.chars++;
+      if (uuid === txUuid) s.tx = true;
+      if (uuid === rxUuid) s.rx = true;
+    } else if (uuid === "2900") {
+      s.ext.add(le16(p, i));
+    }
+  }
+}
+
+function acl(s, p, dir, t) {
+  if (p.length < 5 || le16(p, 3) !== p.length - 5) { s.gap++; return; }
+  const continuation = ((p[2] >> 4) & 3) === 1;
+  let part = s.fragments[dir];
+  if (!continuation) {
+    if (part) s.gap++;
+    s.fragments[dir] = null;
+    if (p.length < 9) { s.gap++; return; }
+    if (le16(p, 7) !== 4) return; // Fixed ATT only
+    const n = le16(p, 5);
+    if (n < 1 || n > 517) { s.gap++; return; }
+    part = {buf: new Uint8Array(n), used: 0, time: t};
+    s.fragments[dir] = part;
+  }
+  if (!part) return;
+  const bytes = p.subarray(continuation ? 5 : 9);
+  if (bytes.length > part.buf.length - part.used) {
+    s.fragments[dir] = null;
+    s.gap++;
+    return;
+  }
+  part.buf.set(bytes, part.used);
+  part.used += bytes.length;
+  if (part.used === part.buf.length) {
+    s.fragments[dir] = null;
+    att(s, part.buf, dir, part.time);
+  }
+}
+
+function snoop(bytes, address) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  check(bytes.length >= 16 && String.fromCharCode(...bytes.subarray(0,8)) === "btsnoop\0" &&
+    view.getUint32(8) === 1 && view.getUint32(12) === 1002,
+    "Bitte ein Android-HCI-Protokoll im BTSnoop-Format (H4) oder den originalen Fehlerbericht als ZIP auswählen.");
+  let active = null, last = null, pos = 16, incomplete = false;
+  while (pos < bytes.length) {
+    if (pos + 24 > bytes.length) { incomplete = true; break; }
+    const original = view.getUint32(pos), size = view.getUint32(pos+4);
+    const dir = view.getUint32(pos+8) & 1, t = view.getBigUint64(pos+16);
+    pos += 24;
+    if (!size || size > original || size > bytes.length - pos) { incomplete = true; break; }
+    const p = bytes.subarray(pos, pos + size);
+    pos += size;
+    if (p[0] === 4 && p[1] === 0x3e && [1,10,0x29].includes(p[3]) && p[4] === 0 && p.length >= 15) {
+      const id = le16(p,5) & 0x0fff;
+      if (active && id === active.id) active = null;
+      const match = reversed(p.subarray(9,15)) === address ||
+        (p[3] !== 1 && p.length >= 27 && reversed(p.subarray(21,27)) === address);
+      if (match && p[7] === 0) {
+        active = newSession(id,t);
+        last = active;
+      }
+    } else if (active && p[0] === 4 && p[1] === 5 && p.length >= 7 &&
+               p[3] === 0 && (le16(p,4) & 0x0fff) === active.id) {
+      active.disconnected = true;
+      active = null;
+    } else if (active && p[0] === 2 && p.length >= 3 && (le16(p,1) & 0x0fff) === active.id) {
+      if (size !== original) { active.gap++; active.fragments[dir] = null; continue; }
+      acl(active,p,dir,t);
+    }
+  }
+  if (!last) return null;
+  if (incomplete || last.fragments.some(Boolean)) last.gap++;
+  return {last};
+}
+// Access only the central directory and matching BTSnoop entries. Never unpack
+// other bug report data, write files, or use entry paths outside this function.
+const MB = 1024 * 1024, logLimit = 96 * MB;
+async function slice(file, start, n) {
+  check(start >= 0 && n >= 0 && start + n <= file.size, "Die Datei ist unvollständig.");
+  return new Uint8Array(await file.slice(start, start + n).arrayBuffer());
+}
+const u32 = (p,i) => (le16(p,i) | le16(p,i+2) << 16) >>> 0;
+async function entries(file) {
+  const size = Math.min(file.size, 65557);
+  const end = await slice(file, file.size - size, size);
+  let i = size - 22;
+  while (i >= 0 && (u32(end,i) !== 0x06054b50 || i + 22 + le16(end,i+20) !== size)) i--;
+  const fallback = "Das ZIP lässt sich nicht direkt lesen. Entpacke es auf deinem PC und wähle btsnoop_hci.log aus.";
+  check(i >= 0 && u32(end,i+4) === 0 && le16(end,i+10) < 65535 && u32(end,i+12) <= 24 * MB, fallback);
+  const dir = await slice(file, u32(end,i+16), u32(end,i+12));
+  const result = [];
+  let pos = 0, total = 0;
+  for (let j = 0; j < le16(end,i+10); j++) {
+    check(pos + 46 <= dir.length && u32(dir,pos) === 0x02014b50, fallback);
+    const n = le16(dir,pos+28);
+    const next = pos + 46 + n + le16(dir,pos+30) + le16(dir,pos+32);
+    check(next <= dir.length, fallback);
+    const path = new TextDecoder().decode(dir.subarray(pos+46, pos+46+n));
+    if (/(^|[/\\])btsnoop_hci\.log(?:\.filtered)?(?:\.last|\.\d+)?$/i.test(path)) {
+      const entry = {
+        method: le16(dir,pos+10), crc: u32(dir,pos+16), packed: u32(dir,pos+20),
+        length: u32(dir,pos+24), at: u32(dir,pos+42), filtered: /\.filtered/i.test(path)
+      };
+      total += entry.length;
+      check(!(le16(dir,pos+8) & 1) && [0,8].includes(entry.method) &&
+            entry.length <= logLimit && entry.packed <= logLimit &&
+            total <= 2 * logLimit && result.length < 12, fallback);
+      if (entry.length >= 16) result.push(entry);
+    }
+    pos = next;
+  }
+  check(result.length, "Kein BTSnoop-Protokoll im ZIP. Manche Hersteller lassen es weg. Aktiviere die vollständige HCI-Aufzeichnung, starte Bluetooth neu und erstelle den Bericht vor dem Abschalten. Falls das bereits geschehen ist, teile nur Gerätemodell und Android-Version mit.");
+  return result;
+}
+const crcTable = Uint32Array.from({length:256}, (_,k) => {
+  for (let n = 0; n < 8; n++) k = (k >>> 1) ^ (k & 1 ? 0xedb88320 : 0);
+  return k;
+});
+async function decompress(file, entry) {
+  const header = await slice(file, entry.at, 30);
+  const from = entry.at + 30 + le16(header,26) + le16(header,28);
+  const invalid = "Die HCI-Datei im ZIP ist beschädigt oder unvollständig.";
+  check(u32(header,0) === 0x04034b50 && from + entry.packed <= file.size &&
+        le16(header,8) === entry.method && !(le16(header,6)&1), invalid);
+  let stream = file.slice(from, from + entry.packed).stream();
+  if (entry.method === 8) stream = stream.pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader(), out = new Uint8Array(entry.length);
+  let used = 0, crc = 0xffffffff;
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    if (used + value.length > out.length) { await reader.cancel(); throw new Diagnostic(invalid); }
+    out.set(value, used);
+    used += value.length;
+    for (const byte of value) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
+  }
+  check(used === out.length && (~crc >>> 0) === entry.crc, invalid);
+  return out;
+}
+
+async function diagnose(file, rawAddress) {
+  const address = rawAddress.replace(/[-:\s]/g, "").toUpperCase();
+  check(/^[A-F0-9]{12}$/.test(address), "Bitte die sechs Byte der BLE-Adresse aus nRF Connect eingeben.");
+  check(file, "Wähle bitte den ZIP-Fehlerbericht oder die Datei btsnoop_hci.log aus.");
+  const begin = await slice(file, 0, Math.min(file.size,4));
+  let selected = null;
+  if (begin[0] === 80 && begin[1] === 75) {
+    for (const e of await entries(file)) {
+      const record = snoop(await decompress(file,e),address);
+      if (record && (!selected || record.last.time > selected.last.time))
+        selected = {...record, filtered:e.filtered};
+    }
+  } else {
+    check(file.size <= logLimit, "HCI-Datei über 96 MiB. Bitte eine kürzere Aufnahme erstellen.");
+    selected = snoop(await slice(file, 0, file.size), address);
+  }
+  check(selected, "Der Verbindungsaufbau zur angegebenen BLE-Adresse fehlt. Prüfe die Adresse im Scanner und starte die Aufzeichnung vor CONNECT. Gefilterte oder gekürzte Protokolle können die Zuordnung verhindern.");
+  return describe(selected.last, selected.filtered);
+}
+
+function describe(s, filtered) {
+  const partial = filtered || s.gap || s.request;
+  const seen = yes => yes ? "gesehen" : "nicht gesehen";
+  let verdict, advice;
+  let mtu = "Keine MTU-Anfrage von Android gesehen";
+  if (s.mtu) {
+    mtu = "MTU · Android " + s.mtu.offer + " · Gegenstelle " + (s.mtu.answer ?? "unbekannt");
+    if (s.first !== null) mtu += s.mtu.before ? " · vor der Suche" : " · nach Beginn der Suche";
+  }
+  if (s.found) {
+    verdict = "Der BM83 hat den UART-Dienst gemeldet";
+    advice = "Die Antwort ist bei Android angekommen. Falls CLIENT leer blieb, prüfen wir die anschließende Verarbeitung und die weiteren Antworten.";
+  } else if (s.tx || s.rx) {
+    verdict = "UART-Merkmale im Mitschnitt";
+    advice = "Mindestens ein passendes Merkmal wurde übertragen. Die zugehörige Dienstmeldung ist im Ausschnitt nicht belegt.";
+  } else if (s.services) {
+    verdict = "Andere Dienste sind sichtbar";
+    advice = "Android erhielt Dienstdaten. Der gesuchte Microchip-Dienst fehlt in den ausgewerteten Antworten. Eine unvollständige Suche bleibt möglich.";
+  } else if (s.groups) {
+    verdict = "Anfrage ohne sichtbare Dienstliste";
+    advice = "Die Suche ist im Protokoll erkennbar. Prüfe im Ergebnis, ob eine ATT-Fehlermeldung vorliegt oder der Mitschnitt zu früh endet.";
+  } else {
+    verdict = "Keine Dienstsuche im Ausschnitt";
+    advice = "Auf der Standardverbindung ist keine Suche nach primären Diensten erkennbar. Mögliche Gründe sind eine gespeicherte Liste, ein gefiltertes Protokoll oder ein anderer Übertragungskanal.";
+  }
+  if (s.badSize || s.errors.some(item => item.includes("(2900)"))) {
+    advice += " Auffällig ist die Antwort auf den Deskriptor 2900. Das kann die weitere Diensterkennung beeinflussen.";
+  }
+  const lines = [
+    "BlueBus · Android GATT · letzte passende BLE-Verbindung",
+    "ATT-Pakete " + s.att + " · Anfragen nach Primärdiensten " + s.groups +
+      " · Antworten mit Einträgen " + s.replies,
+    "Erste Anfrage " + (s.first === null ? "nicht gesehen" : s.first + " ms nach Verbindungsaufbau"),
+    mtu,
+    "Diensteinträge " + s.services + " · Merkmale " + s.chars + " · Abschlüsse (0x0A) " + s.ends,
+    "UART FE7D " + seen(s.found) + " · Geräteinformationen 180A " + seen(s.info),
+    "TX 1E4D " + seen(s.tx) + " · RX 8841 " + seen(s.rx),
+    "Deskriptor 2900 · gefunden " + s.ext.size + " · Einzelantworten " + s.extReads +
+      " · abweichende Länge " + s.badSize,
+    "Weitere ATT-Fehler " + (s.errors.length ? s.errors.join(", ") : "keine erkannt"),
+    "Hinweise auf Lücken " + s.gap + " · offene Anfrage " + (s.request ? "0x" + hex(s.request.op) : "keine") +
+      " · Trennung " + seen(s.disconnected)
+  ];
+  if (filtered) lines.push("Gefilterter Protokolltyp laut ZIP");
+  return {verdict, advice, partial: !!partial, report: lines.join("\n")};
+}
+const el = id => document.getElementById(id);
+function hide() {
+  el("result").hidden = el("err").hidden = true;
+  el("copied").textContent = el("report").textContent = "";
+}
+el("clear").onclick = () => {
+  hide();
+  el("log").value = el("peer").value = "";
+  el("peer").focus();
+};
+el("log").onchange = el("peer").oninput = hide;
+el("run").onclick = async () => {
+  hide();
+  const inputs = ["run","peer","log","clear"].map(el);
+  inputs.forEach(c => c.disabled = true);
+  el("run").textContent = "Wird geprüft …";
+  try {
+    const r = await diagnose(el("log").files[0], el("peer").value);
+    for (const key of ["verdict","advice","report"]) el(key).textContent = r[key];
+    el("partial").hidden = !r.partial;
+    el("result").hidden = false;
+    el("result").scrollIntoView({block:"nearest"});
+  } catch (e) {
+    el("err").textContent = e instanceof Diagnostic ? e.message :
+      "Lesefehler. Öffne die Seite in aktuellem Chrome oder Edge und wähle die entpackte Datei btsnoop_hci.log aus.";
+    el("err").hidden = false;
+  } finally {
+    inputs.forEach(c => c.disabled = false);
+    el("run").textContent = "Lokal auswerten";
+  }
+};
+el("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el("report").textContent);
+    el("copied").textContent = "Kopiert";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(el("report"));
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    el("copied").textContent = "Markierten Text mit Strg+C kopieren";
+  }
+};
+</script></body></html>
