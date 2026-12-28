@@ -893,7 +893,7 @@ void MenuSingleLineSettingsNextSetting(MenuSingleLineContext_t *context, uint8_t
         }
     }
     if (nextMenu == MENU_SINGLELINE_SETTING_IDX_ABOUT) {
-        char firmwareVersion[6] = {0};
+        char firmwareVersion[9] = {0};
         ConfigGetFirmwareVersionString(firmwareVersion);
         char aboutText[37] = {0};
         snprintf(
