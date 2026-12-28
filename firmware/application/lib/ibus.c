@@ -60,9 +60,9 @@ IBus_t IBusInit()
     ibus.lmDimmerVoltage = 0xFF;
     ibus.lmPhotoVoltage = 0xFF; // Photosensor voltage (LSZ)
     ibus.batteryVoltage = 0;
-    ibus.oilTemperature = 0x00;
+    ibus.oilTemperature = IBUS_TEMP_UNSET;
     ibus.ambientTemperature = IBUS_TEMP_UNSET;
-    ibus.coolantTemperature = 0;
+    ibus.coolantTemperature = IBUS_TEMP_UNSET;
     ibus.txLastStamp = 0;
     memset(ibus.ambientTemperatureCalculated, 0, 7);
     memset(ibus.telematicsLocale, 0, sizeof(ibus.telematicsLocale));
@@ -397,6 +397,10 @@ static void IBusHandleIKEMessage(IBus_t *ibus, uint8_t *pkt)
                 &ignitionStatus
             );
             ibus->ignitionStatus = ignitionStatus;
+            if (ignitionStatus == IBUS_IGNITION_OFF) {
+                ibus->coolantTemperature = IBUS_TEMP_UNSET;
+                ibus->oilTemperature = IBUS_TEMP_UNSET;
+            }
         }
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SENSOR_RESP) {
         ibus->gearPosition = pkt[IBUS_PKT_DB2] >> 4;
@@ -407,10 +411,16 @@ static void IBusHandleIKEMessage(IBus_t *ibus, uint8_t *pkt)
         EventTriggerCallback(IBUS_EVENT_IKE_VEHICLE_CONFIG, pkt);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SPEED_RPM_UPDATE) {
         EventTriggerCallback(IBUS_EVENT_IKE_SPEED_RPM_UPDATE, pkt);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_TEMP_UPDATE) {
-        // Do not update the system if the value is the same
-        if (ibus->coolantTemperature != pkt[IBUS_PKT_DB2] && pkt[IBUS_PKT_DB2] <= 0x7F) {
-            ibus->coolantTemperature = pkt[IBUS_PKT_DB2];
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_TEMP_UPDATE && pkt[IBUS_PKT_LEN] >= 5) {
+        // Signed degrees Celsius. 0x7F introduces the extension byte.
+        int16_t coolant = (int8_t) pkt[IBUS_PKT_DB2];
+        if (coolant == 0x7F) {
+            coolant = pkt[IBUS_PKT_LEN] >= 6 && pkt[IBUS_PKT_DB3] < 0x80
+                ? 0x7F + pkt[IBUS_PKT_DB3] : IBUS_TEMP_UNSET;
+        }
+        ibus->coolantLastUpdate = TimerGetMillis();
+        if (ibus->coolantTemperature != coolant) {
+            ibus->coolantTemperature = coolant;
             uint8_t valueType = IBUS_SENSOR_VALUE_COOLANT_TEMP;
             EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
         }
@@ -579,23 +589,27 @@ static void IBusHandleLCMMessage(IBus_t *ibus, uint8_t *pkt)
             uint8_t valueType  = IBUS_SENSOR_VALUE_BATTERY_VOLTAGE;
             EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
         }
-        if (
-            ibus->vehicleType != IBUS_VEHICLE_TYPE_E46 &&
-            ibus->vehicleType != IBUS_VEHICLE_TYPE_E8X &&
-            pkt[23] != 0x00
+        // Estimate from both bytes of the thermal oil level sensor signal.
+        // A missing signal must clear the old reading, not evaluate log(0).
+        int16_t oil = IBUS_TEMP_UNSET;
+        uint8_t low = pkt[IBUS_LM_IO_OIL_LOW_OFFSET];
+        uint8_t high = pkt[IBUS_LM_IO_OIL_HIGH_OFFSET];
+        if (ibus->vehicleType != IBUS_VEHICLE_TYPE_E46 &&
+            ibus->vehicleType != IBUS_VEHICLE_TYPE_E8X && (low || high)
         ) {
-            // Oil Temp calculation
-            uint16_t offset = 310;
-            if (ibus->lmVariant == IBUS_LM_LCM_IV) {
-                offset = 510;
+            uint16_t offset = ibus->lmVariant == IBUS_LM_LCM_IV ? 510 : 310;
+            float raw = low * 0.00005 + high * 0.01275;
+            float estimate = 67.2529 * log(raw) + offset;
+            // Discard implausible estimates before converting to an integer.
+            if (estimate >= -40 && estimate <= 200) {
+                oil = (int16_t) estimate;
             }
-            float rawTemperature = (pkt[23] * 0.00005) + (pkt[24] * 0.01275);
-            uint8_t oilTemperature = 67.2529 * log(rawTemperature) + offset;
-            if (oilTemperature != ibus->oilTemperature) {
-                ibus->oilTemperature = oilTemperature;
-                uint8_t valueType = IBUS_SENSOR_VALUE_OIL_TEMP;
-                EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
-            }
+        }
+        ibus->oilLastUpdate = TimerGetMillis();
+        if (oil != ibus->oilTemperature) {
+            ibus->oilTemperature = oil;
+            uint8_t valueType = IBUS_SENSOR_VALUE_OIL_TEMP;
+            EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
         }
     } else if (
         pkt[IBUS_PKT_DST] == IBUS_DEVICE_DIA &&
@@ -2576,6 +2590,13 @@ void IBusCommandIKEGetIgnitionStatus(IBus_t *ibus)
 {
     uint8_t msg[] = {IBUS_CMD_IKE_IGN_STATUS_REQ};
     IBusSendCommand(ibus, IBUS_DEVICE_CDC, IBUS_DEVICE_IKE, msg, 1);
+}
+
+// Request a 0x19 ambient/coolant broadcast, not the formatted outside temperature.
+void IBusCommandIKEGetTemperature(IBus_t *ibus)
+{
+    const uint8_t msg[] = {IBUS_CMD_IKE_TEMP_REQ};
+    IBusSendCommand(ibus, IBUS_DEVICE_CDC, IBUS_DEVICE_IKE, msg, sizeof(msg));
 }
 
 /**

@@ -2225,12 +2225,31 @@ void HandlerTimerIBusCDCSendStatus(void *ctx)
 void HandlerTimerIBusLCMIOStatus(void *ctx)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
+    uint32_t now = TimerGetMillis();
+    // Drop stale MID readings after three missed polling intervals, even
+    // if the user has since disabled polling of the light module.
+    if (context->uiMode == CONFIG_UI_MID || context->uiMode == CONFIG_UI_MID_BMBT) {
+        IBus_t *ibus = context->ibus;
+        if (ibus->coolantTemperature != IBUS_TEMP_UNSET &&
+            now - ibus->coolantLastUpdate >= 3UL * HANDLER_LCM_IO_TIMEOUT
+        ) {
+            ibus->coolantTemperature = IBUS_TEMP_UNSET;
+            uint8_t type = IBUS_SENSOR_VALUE_COOLANT_TEMP;
+            EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &type);
+        }
+        if (ibus->oilTemperature != IBUS_TEMP_UNSET &&
+            now - ibus->oilLastUpdate >= 3UL * HANDLER_LCM_IO_TIMEOUT
+        ) {
+            ibus->oilTemperature = IBUS_TEMP_UNSET;
+            uint8_t type = IBUS_SENSOR_VALUE_OIL_TEMP;
+            EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &type);
+        }
+    }
     if (
         ConfigGetSetting(CONFIG_SETTING_LM_IO_POLL_DISABLED) == CONFIG_SETTING_OFF &&
         context->ibus->lmVariant != IBUS_LM_ZKEBC1 &&
         context->ibus->lmVariant != IBUS_LM_ZKEBC1RD
     ) {
-        uint32_t now = TimerGetMillis();
         uint32_t timeDiff = now - context->lmLastIOStatus;
         if (timeDiff >= HANDLER_LCM_IO_TIMEOUT && HandlerIBusGetIsIgnitionStatusOn(context) == 1) {
             IBusCommandDIAGetIOStatus(context->ibus, IBUS_DEVICE_LCM);

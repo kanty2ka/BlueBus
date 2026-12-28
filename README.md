@@ -61,6 +61,29 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 | CD53 | Business CD Radio | 11-character single line |
 | MIR | Multi-Information Radio | Single line display |
 
+### MID temperature display
+
+Select BlueBus (CD changer) and press **OBC** beside **Pair** on the
+BlueBus menu. Pressing **Meta** twice from the main menu also opens this
+view. Press **Back**, **Meta** or **OBC** to return.
+
+On a display reading `Cool:92C Oil:-- S:0`, coolant is 92 °C, no oil
+temperature is available and the car is stationary. Speed follows the
+cluster's distance setting. A measured zero appears as `0C` in Celsius.
+
+* **Cool** comes from the instrument cluster. With the page open and the key
+  in the accessory or run position, BlueBus requests an update if necessary
+  at most once every 15 seconds.
+* **Oil** is an estimate based on the thermal oil level sensor signal from
+  the light module. It needs a valid signal and normal light module polling.
+  A missing signal or an estimate outside −40 to 200 °C displays as `--`.
+  This view does not change the light module polling setting.
+
+BlueBus clears stale readings after about 45 seconds. If **Oil** stays
+blank, check a log with the engine running for the light module responses
+starting with `D0 23 3F A0`. Bytes 23 and 24 (counting from zero) carry
+the signal. Two zero bytes give no usable estimate.
+
 ### MID audio recovery
 
 Park the car and lower the volume first. Select BlueBus (CD changer), open

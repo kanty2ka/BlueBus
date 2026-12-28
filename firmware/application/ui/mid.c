@@ -27,6 +27,7 @@ void MIDInit(BT_t *bt, IBus_t *ibus)
     Context.mainDisplay = UtilsDisplayValueInit("Bluetooth", MID_DISPLAY_STATUS_OFF);
     Context.tempDisplay = UtilsDisplayValueInit("", MID_DISPLAY_STATUS_OFF);
     Context.modeChangeStatus = MID_MODE_CHANGE_OFF;
+    Context.lastTempRequest = TimerGetMillis() - MID_TEMP_REQUEST_MS;
     MenuSingleLineInit(&Context.menuContext, ibus, bt);
     memset(Context.mainText, 0x00, 16);
     EventRegisterCallback(
@@ -97,6 +98,7 @@ void MIDInit(BT_t *bt, IBus_t *ibus)
  */
 void MIDDestroy()
 {
+    EventUnregisterCallback(UI_EVENT_MAIN_DISPLAY_UPDATE, &MIDUIDisplayUpdateText);
     EventUnregisterCallback(
         BT_EVENT_DEVICE_LINK_DISCONNECTED,
         &MIDBTDeviceDisconnected
@@ -197,16 +199,44 @@ static void MIDSetTempDisplayText(
     TimerTriggerScheduledTask(context->displayUpdateTaskId);
 }
 
+static void MIDRequestTemperature(MIDContext_t *context)
+{
+    IBus_t *ibus = context->ibus;
+    uint32_t now = TimerGetMillis();
+    // Most clusters broadcast updates. Ask only while the OBC page is visible
+    // and the last report is missing or old. Keep LCM polling independent.
+    if ((ibus->ignitionStatus == IBUS_IGNITION_KLR || ibus->ignitionStatus == IBUS_IGNITION_KL15) &&
+        now - context->lastTempRequest >= MID_TEMP_REQUEST_MS &&
+        (ibus->coolantTemperature == IBUS_TEMP_UNSET || now - ibus->coolantLastUpdate >= MID_TEMP_REQUEST_MS)
+    ) {
+        context->lastTempRequest = now;
+        IBusCommandIKEGetTemperature(ibus);
+    }
+}
+
 static void MIDDisplayOBC(MIDContext_t *context)
 {
     context->mode = MID_MODE_OBC;
-    MenuSingleLineOBC(&context->menuContext);
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_OBC, "OBC");
+    context->displayMetadata = MID_DISPLAY_OBC;
+    context->tempDisplay.status = MID_DISPLAY_STATUS_OFF;
+    context->mainDisplay.timeout = 0;
+    context->mainText[0] = 0;
+    MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_OBC);
+    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_BACK, "Back");
+    MIDRequestTemperature(context);
+}
+
+static void MIDLeaveOBC(MIDContext_t *context, uint8_t mode)
+{
+    context->mode = mode;
+    context->displayMetadata = MID_DISPLAY_METADATA_ON;
+    MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_METADATA);
 }
 
 static void MIDMenuDevices(MIDContext_t *context)
 {
     context->mode = MID_MODE_DEVICES;
+    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_OBC, "    ");
     strncpy(context->mainText, "Devices", 8);
     MenuSingleLineDevices(&context->menuContext, 0);
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_BACK, "Back");
@@ -221,6 +251,7 @@ static void MIDMenuMain(MIDContext_t *context)
 {
     context->mode = MID_MODE_ACTIVE;
     context->displayMetadata = MID_DISPLAY_METADATA_ON;
+    MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_METADATA);
     memset(context->mainText, 0x00, 16);
     MIDSetMainDisplayText(context, "Bluetooth", 0);
     MIDBTMetadataUpdate((void *) context, 0x00);
@@ -242,6 +273,7 @@ static void MIDMenuMain(MIDContext_t *context)
         IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_PLAYBACK, "> ");
     }
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_PAIR, "Pair");
+    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_OBC, " OBC");
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_MODE, "MODE");
 }
 
@@ -265,6 +297,7 @@ static void MIDSettingsButtons(MIDContext_t *context)
 static void MIDMenuSettings(MIDContext_t *context)
 {
     context->mode = MID_MODE_SETTINGS;
+    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_OBC, "    ");
     strncpy(context->mainText, "Settings", 9);
     MenuSingleLineSettings(&context->menuContext);
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_BACK, "Back");
@@ -511,6 +544,21 @@ void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
         return;
     }
     unsigned char btnPressed = pkt[IBUS_PKT_DB3];
+    if (context->mode == MID_MODE_OBC || context->mode == MID_MODE_OBC_NEW) {
+        if (btnPressed == MID_BUTTON_BACK || btnPressed == MID_BUTTON_META ||
+            btnPressed == MID_BUTTON_OBC
+        ) {
+            MIDLeaveOBC(context, MID_MODE_ACTIVE_NEW);
+            return;
+        }
+        // Keep the remaining visible main-menu keys usable on this page.
+        if (btnPressed == MID_BUTTON_SETTINGS_L || btnPressed == MID_BUTTON_SETTINGS_R ||
+            btnPressed == MID_BUTTON_DEVICES_L || btnPressed == MID_BUTTON_DEVICES_R ||
+            btnPressed == MID_BUTTON_PAIR || btnPressed == MID_BUTTON_MODE
+        ) {
+            MIDLeaveOBC(context, MID_MODE_ACTIVE);
+        }
+    }
     if (context->mode == MID_MODE_ACTIVE) {
         if (btnPressed == MID_BUTTON_PLAYBACK) {
             if (context->bt->playbackStatus == BT_AVRCP_STATUS_PLAYING) {
@@ -519,22 +567,13 @@ void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
                 IBusCommandMIDMenuWriteSingle(context->ibus, 0, "||");
             }
             BTCommandPlaybackToggle(context->bt);
+        } else if ((btnPressed == MID_BUTTON_OBC && pkt[IBUS_PKT_DST] == IBUS_DEVICE_TEL) ||
+            (btnPressed == MID_BUTTON_META && context->displayMetadata == MID_DISPLAY_METADATA_OFF)
+        ) {
+            context->mode = MID_MODE_OBC_NEW;
         } else if (btnPressed == MID_BUTTON_META) {
-            // Toggle: Metadata ON -> OFF -> OBC -> ON
-            if (context->displayMetadata == MID_DISPLAY_METADATA_ON) {
-                context->displayMetadata = MID_DISPLAY_METADATA_OFF;
-                MIDSetMainDisplayText(context, "Bluetooth", 0);
-                MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_METADATA);
-            } else if (context->displayMetadata == MID_DISPLAY_METADATA_OFF) {
-                context->displayMetadata = MID_DISPLAY_OBC;
-                context->mode = MID_MODE_OBC_NEW;
-                MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_OBC);
-            } else {
-                // OBC -> back to Metadata ON
-                context->displayMetadata = MID_DISPLAY_METADATA_ON;
-                MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_METADATA);
-                context->mode = MID_MODE_ACTIVE_NEW;
-            }
+            context->displayMetadata = MID_DISPLAY_METADATA_OFF;
+            MIDSetMainDisplayText(context, "Bluetooth", 0);
         } else if (
             btnPressed == MID_BUTTON_SETTINGS_L ||
             btnPressed == MID_BUTTON_SETTINGS_R
@@ -605,12 +644,6 @@ void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
             btnPressed == MID_BUTTON_NEXT_VAL
         ) {
             MenuSingleLineDevices(&context->menuContext, btnPressed);
-        }
-    } else if (context->mode == MID_MODE_OBC) {
-        if (btnPressed == MID_BUTTON_BACK) {
-            context->displayMetadata = MID_DISPLAY_METADATA_ON;
-            MenuSingleLineSetUIView(&context->menuContext, MENU_SINGLELINE_VIEW_METADATA);
-            context->mode = MID_MODE_ACTIVE_NEW;
         }
     }
     if (btnPressed == MID_BUTTON_MODE && pkt[IBUS_PKT_DST] == IBUS_DEVICE_TEL) {
@@ -685,12 +718,20 @@ void MIDIBusMIDModeChange(void *ctx, unsigned char *pkt)
     if (MIDConfirming(context) && pkt[IBUS_PKT_DB2] == IBUS_MID_UI_TEL_CLOSE) {
         context->mode = MID_MODE_DISPLAY_OFF;
     }
+    if ((context->mode == MID_MODE_OBC || context->mode == MID_MODE_OBC_NEW) &&
+        pkt[IBUS_PKT_DB2] != IBUS_MID_UI_TEL_OPEN && pkt[IBUS_PKT_DB2] != 0x00
+    ) {
+        MIDLeaveOBC(context, MID_MODE_DISPLAY_OFF);
+    }
     if (pkt[IBUS_PKT_DB2] == IBUS_MID_UI_TEL_OPEN) {
         if (pkt[IBUS_PKT_DB1] == IBUS_MID_MODE_REQUEST_TYPE_PHYSICAL) {
             if (ConfigGetSetting(CONFIG_SETTING_SELF_PLAY) == CONFIG_SETTING_ON) {
                 IBusCommandRADCDCRequest(context->ibus, IBUS_CDC_CMD_START_PLAYING);
             }
-        } else {
+        } else if (context->mode == MID_MODE_OBC || context->mode == MID_MODE_OBC_NEW) {
+            context->mode = MID_MODE_OBC_NEW;
+        } else if (context->mode != MID_MODE_ACTIVE || context->displayMetadata != MID_DISPLAY_METADATA_OFF) {
+            // A repeated TEL-open acknowledgement must not reset the Meta cycle.
             context->mode = MID_MODE_ACTIVE_NEW;
         }
     } else if (pkt[IBUS_PKT_DB2] != IBUS_MID_UI_TEL_CLOSE) {
@@ -755,6 +796,9 @@ void MIDTimerMenuWrite(void *ctx)
             break;
         case MID_MODE_OBC_NEW:
             MIDDisplayOBC(context);
+            break;
+        case MID_MODE_OBC:
+            MIDRequestTemperature(context);
             break;
     }
 }

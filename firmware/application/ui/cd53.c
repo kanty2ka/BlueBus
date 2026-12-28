@@ -112,6 +112,7 @@ void CD53Init(BT_t *bt, IBus_t *ibus)
  */
 void CD53Destroy()
 {
+    EventUnregisterCallback(UI_EVENT_MAIN_DISPLAY_UPDATE, &CD53UIDisplayUpdateText);
     EventUnregisterCallback(
         BT_EVENT_BOOT,
         &CD53BTDeviceReady

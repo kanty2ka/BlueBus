@@ -190,6 +190,17 @@ void MenuSingleLineIBusSpeedUpdate(void *ctx, uint8_t *pkt)
     }
 }
 
+// A valid zero is different from a temperature that has not been reported.
+static void MenuSingleLineFormatTemp(char *text, size_t size, int16_t value, uint8_t fahrenheit)
+{
+    if (value == IBUS_TEMP_UNSET) {
+        snprintf(text, size, "--");
+    } else {
+        int16_t display = fahrenheit ? UtilsConvertCelsiusToFahrenheit(value) : value;
+        snprintf(text, size, "%d%c", display, fahrenheit ? 'F' : 'C');
+    }
+}
+
 /**
  * MenuSingleLineOBC()
  *     Description:
@@ -209,27 +220,26 @@ void MenuSingleLineOBC(MenuSingleLineContext_t *context)
     int16_t oil = context->ibus->oilTemperature;
     uint16_t speed = context->vehicleSpeed;
 
-    // Convert to Fahrenheit if configured
-    if (ConfigGetTempUnit() == CONFIG_SETTING_TEMP_FAHRENHEIT) {
-        coolant = UtilsConvertCelsiusToFahrenheit(coolant);
-        if (oil != 0) {
-            oil = UtilsConvertCelsiusToFahrenheit(oil);
-        }
-    }
+    uint8_t fahrenheit = ConfigGetTempUnit() == CONFIG_SETTING_TEMP_FAHRENHEIT;
     // Convert to miles per hour if configured
     if (ConfigGetDistUnit() == 1) {
         speed = UtilsConvertKmToMi(speed);
     }
 
-    char text[25] = {0};
-    if (context->uiMode == CONFIG_UI_MID) {
-        // MID: 24 chars max
-        if (oil != 0) {
-            snprintf(text, 25, "C:%d O:%d S:%u", coolant, oil, speed);
-        } else {
-            snprintf(text, 25, "Coolant:%d Speed:%u", coolant, speed);
-        }
+    char text[IBUS_MID_MAX_CHARS + 1] = {0};
+    if (context->uiMode == CONFIG_UI_MID || context->uiMode == CONFIG_UI_MID_BMBT) {
+        char coolantText[6], oilText[6];
+        MenuSingleLineFormatTemp(coolantText, sizeof(coolantText), coolant, fahrenheit);
+        MenuSingleLineFormatTemp(oilText, sizeof(oilText), oil, fahrenheit);
+        // Fit three-digit temperatures and speed on the 24-character MID.
+        snprintf(text, sizeof(text), "%s:%s Oil:%s S:%u",
+            strlen(coolantText) > 4 ? "C" : "Cool", coolantText, oilText, speed);
+    } else if (coolant == IBUS_TEMP_UNSET) {
+        snprintf(text, 12, "C:-- S:%u", speed);
     } else {
+        if (fahrenheit) {
+            coolant = UtilsConvertCelsiusToFahrenheit(coolant);
+        }
         snprintf(text, 12, "C:%d S:%u", coolant, speed);
     }
     MenuSingleLineSetDisplayText(

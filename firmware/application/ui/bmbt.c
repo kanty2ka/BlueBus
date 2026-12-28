@@ -844,8 +844,8 @@ static void BMBTMenuDashboardUpdateOBCValues(BMBTContext_t *context)
     if (
         ambtemp == IBUS_TEMP_UNSET &&
         context->ibus->ambientTemperatureCalculated[0] == 0x00 &&
-        cooltemp == 0 &&
-        oiltemp == 0 &&
+        cooltemp == IBUS_TEMP_UNSET &&
+        oiltemp == IBUS_TEMP_UNSET &&
         battVolt == 0
     ) {
         return;

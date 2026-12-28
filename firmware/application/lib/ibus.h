@@ -198,6 +198,7 @@
 #define IBUS_CMD_IKE_RESP_VEHICLE_CONFIG 0x15
 #define IBUS_CMD_IKE_SPEED_RPM_UPDATE 0x18
 #define IBUS_CMD_IKE_TEMP_UPDATE 0x19
+#define IBUS_CMD_IKE_TEMP_REQ 0x1D
 #define IBUS_CMD_IKE_OBC_TEXT 0x24
 #define IBUS_CMD_IKE_SET_REQUEST 0x40
 #define IBUS_CMD_IKE_SET_REQUEST_TIME 0x01
@@ -380,6 +381,8 @@
 #define IBUS_LM_IO_DIMMER_OFFSET 19
 #define IBUS_LM_IO_LOAD_REAR_OFFSET 20
 #define IBUS_LM_IO_PHOTO_OFFSET 22
+#define IBUS_LM_IO_OIL_LOW_OFFSET 23
+#define IBUS_LM_IO_OIL_HIGH_OFFSET 24
 // LME38 has unique mapping
 #define IBUS_LME38_IO_BATTERY_VOLTAGE_OFFSET 10
 #define IBUS_LME38_IO_DIMMER_OFFSET 23
@@ -753,7 +756,8 @@ typedef struct IBus_t {
     uint32_t txLastStamp;
     int8_t ambientTemperature;
     char ambientTemperatureCalculated[7];
-    uint8_t coolantTemperature;
+    int16_t coolantTemperature;
+    uint32_t coolantLastUpdate;
     uint8_t cdChangerFunction;
     uint8_t gearPosition: 4;
     uint8_t gtVersion;
@@ -763,7 +767,8 @@ typedef struct IBus_t {
     uint8_t lmLoadRearVoltage;
     uint8_t lmPhotoVoltage;
     uint8_t lmVariant;
-    uint8_t oilTemperature;
+    int16_t oilTemperature;
+    uint32_t oilLastUpdate;
     uint8_t batteryVoltage;
     uint8_t vehicleType;
     uint16_t vehicleRange;
@@ -829,6 +834,7 @@ void IBusCommandGTWriteTitleIndex(IBus_t *, char *);
 void IBusCommandGTWriteTitleC43(IBus_t *, char *);
 void IBusCommandGTWriteZone(IBus_t *, uint8_t, char *);
 void IBusCommandIKEGetIgnitionStatus(IBus_t *);
+void IBusCommandIKEGetTemperature(IBus_t *);
 void IBusCommandIKEGetVehicleConfig(IBus_t *);
 void IBusCommandIKEOBCControl(IBus_t *, uint8_t, uint8_t);
 void IBusCommandIKESetIgnitionStatus(IBus_t *, uint8_t);
