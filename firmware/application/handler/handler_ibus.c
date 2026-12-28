@@ -19,8 +19,42 @@
 #include "../ui/cd53.h"
 #include "../ui/mid.h"
 
+static void HandlerIBusApplyDSPInput(IBus_t *ibus)
+{
+    uint8_t input = ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC);
+    if (input == CONFIG_SETTING_DSP_INPUT_SPDIF) {
+        IBusCommandDSPSetMode(ibus, IBUS_DSP_CONFIG_SET_INPUT_SPDIF);
+    } else if (input == CONFIG_SETTING_DSP_INPUT_ANALOG) {
+        IBusCommandDSPSetMode(ibus, IBUS_DSP_CONFIG_SET_INPUT_RADIO);
+    }
+}
+
+// Manually repeat the audio handshake without simulating an ignition change.
+static void HandlerIBusAudioSync(void *ctx, uint8_t *data)
+{
+    HandlerContext_t *context = (HandlerContext_t *) ctx;
+    IBus_t *ibus = context->ibus;
+    (void) data;
+
+    // The MID only requests this with the phone idle. Leave TEL_ON and the
+    // sample-rate-controlled S/PDIF transmitter in their current states.
+    PAM_SHDN = 0;
+    UtilsSetPinMode(UTILS_PIN_TEL_MUTE, 0);
+    HandlerSetIBusTELStatus(context, HANDLER_TEL_STATUS_FORCE);
+    IBusCommandCDCAnnounce(ibus);
+    IBusCommandGetModuleStatus(ibus, IBUS_DEVICE_CDC, IBUS_DEVICE_RAD);
+    IBusCommandGetModuleStatus(ibus, IBUS_DEVICE_RAD, IBUS_DEVICE_DSP);
+
+    // First detection applies the input in HandlerIBusModuleStatusResponse.
+    // A DSP that is already known does not generate another detection event.
+    if (ibus->moduleStatus.DSP && ibus->cdChangerFunction == IBUS_CDC_FUNC_PLAYING) {
+        HandlerIBusApplyDSPInput(ibus);
+    }
+}
+
 void HandlerIBusInit(HandlerContext_t *context)
 {
+    EventRegisterCallback(UI_EVENT_AUDIO_SYNC, &HandlerIBusAudioSync, context);
     EventRegisterCallback(
         IBUS_EVENT_BMBT_BUTTON,
         &HandlerIBusBMBTButtonPress,
@@ -532,14 +566,7 @@ void HandlerIBusCDCStatus(void *ctx, uint8_t *pkt)
                 context->seekMode = HANDLER_CDC_SEEK_MODE_NONE;
             }
             if (context->ibus->moduleStatus.DSP == 1) {
-                uint8_t dspInput = ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC);
-                // Set the Input to S/PDIF once told to start playback, if enabled
-                if (dspInput == CONFIG_SETTING_DSP_INPUT_SPDIF) {
-                    IBusCommandDSPSetMode(context->ibus, IBUS_DSP_CONFIG_SET_INPUT_SPDIF);
-                } else if (dspInput == CONFIG_SETTING_DSP_INPUT_ANALOG) {
-                    // Set the Input to the radio if we are overridden
-                    IBusCommandDSPSetMode(context->ibus, IBUS_DSP_CONFIG_SET_INPUT_RADIO);
-                }
+                HandlerIBusApplyDSPInput(context->ibus);
             }
             if (context->ibus->ignitionStatus == IBUS_IGNITION_OFF) {
                 LogWarning("SET KL-99");
@@ -2118,14 +2145,7 @@ void HandlerIBusModuleStatusResponse(void *ctx, uint8_t *pkt)
         if (context->ibus->cdChangerFunction != IBUS_CDC_FUNC_PLAYING) {
             return;
         }
-        uint8_t dspInput = ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC);
-        // Set the Input to S/PDIF once told to start playback, if enabled
-        if (dspInput == CONFIG_SETTING_DSP_INPUT_SPDIF) {
-            IBusCommandDSPSetMode(context->ibus, IBUS_DSP_CONFIG_SET_INPUT_SPDIF);
-        } else if (dspInput == CONFIG_SETTING_DSP_INPUT_ANALOG) {
-            // Set the Input to the radio if we are overridden
-            IBusCommandDSPSetMode(context->ibus, IBUS_DSP_CONFIG_SET_INPUT_RADIO);
-        }
+        HandlerIBusApplyDSPInput(context->ibus);
     }
 }
 

@@ -61,6 +61,24 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 | CD53 | Business CD Radio | 11-character single line |
 | MIR | Multi-Information Radio | Single line display |
 
+### MID audio recovery
+
+Park the car and lower the volume first. Select BlueBus (CD changer), open
+**Settings** and choose a soft key while browsing the settings list.
+
+* **Sync** releases the BlueBus phone mute, announces the CD changer again
+  and polls the radio and DSP. During CD changer playback it reapplies the
+  configured Digital or Analog input when the DSP is detected. Default leaves
+  input selection to the radio. This does not power-cycle the radio or DSP.
+* **Boot** restarts BlueBus only. Bluetooth disconnects briefly. Settings
+  and pairings are retained. Reselect the CD changer if needed.
+
+Press **OK** to confirm or **Back** to cancel. The question expires after
+10 seconds. Both actions are hidden while editing a setting and blocked
+during calls, voice sessions, engine cranking or reported vehicle movement.
+They require a responsive BlueBus menu. **Sync requested** confirms the
+request only. Check both Bluetooth and FM to verify that audio has returned.
+
 ## Hardware
 
 ### Core Components

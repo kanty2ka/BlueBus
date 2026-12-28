@@ -167,7 +167,7 @@ static void MIDSetMainDisplayText(
 
 static void MIDSetTempDisplayText(
     MIDContext_t *context,
-    char *str,
+    const char *str,
     int8_t timeout
 ) {
     char text[UTILS_DISPLAY_TEXT_SIZE] = {0};
@@ -245,17 +245,90 @@ static void MIDMenuMain(MIDContext_t *context)
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_MODE, "MODE");
 }
 
+static uint8_t MIDConfirming(MIDContext_t *context)
+{
+    return context->mode == MID_MODE_CONFIRM_SYNC || context->mode == MID_MODE_CONFIRM_REBOOT;
+}
+
+static void MIDSettingsButtons(MIDContext_t *context)
+{
+    uint8_t confirm = MIDConfirming(context);
+    uint8_t editing = context->menuContext.settingMode == MENU_SINGLELINE_SETTING_MODE_SCROLL_VALUES;
+    IBus_t *ibus = context->ibus;
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_EDIT_SAVE, confirm ? " OK " : (editing ? "Save" : "Edit"));
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_PREV_VAL, confirm ? "    " : "<   ");
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_NEXT_VAL, confirm ? "    " : "   >");
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_SYNC, confirm || editing ? "    " : "Sync");
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_REBOOT, confirm || editing ? "    " : "Boot");
+}
+
 static void MIDMenuSettings(MIDContext_t *context)
 {
     context->mode = MID_MODE_SETTINGS;
     strncpy(context->mainText, "Settings", 9);
     MenuSingleLineSettings(&context->menuContext);
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_BACK, "Back");
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_EDIT_SAVE, "Edit");
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_PREV_VAL, "<   ");
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_NEXT_VAL, "   >");
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_DEVICES_R, "   ");
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_DEVICES_L, "   ");
+    MIDSettingsButtons(context);
+}
+
+static const char *MIDActionBlocked(MIDContext_t *context)
+{
+    if (context->bt->callStatus != BT_CALL_INACTIVE ||
+        context->bt->scoStatus == BT_CALL_SCO_OPEN ||
+        context->bt->vrStatus == BT_VOICE_RECOG_ON
+    ) {
+        return "Phone busy";
+    }
+    if (context->menuContext.vehicleSpeed != 0) {
+        return "Stop car first";
+    }
+    if (context->ibus->ignitionStatus == IBUS_IGNITION_OFF ||
+        context->ibus->ignitionStatus == IBUS_IGNITION_KL50
+    ) {
+        return "Not ready";
+    }
+    return NULL;
+}
+
+static void MIDAskAction(MIDContext_t *context, uint8_t button)
+{
+    const char *blocked = MIDActionBlocked(context);
+    if (blocked != NULL) {
+        MIDSetTempDisplayText(context, blocked, 3);
+        return;
+    }
+    context->mode = button == MID_BUTTON_SYNC ? MID_MODE_CONFIRM_SYNC : MID_MODE_CONFIRM_REBOOT;
+    context->actionStarted = TimerGetMillis();
+    // Replace scrolling text immediately, before making OK available.
+    context->tempDisplay.status = MID_DISPLAY_STATUS_OFF;
+    context->mainDisplay.timeout = 0;
+    MIDSetMainDisplayText(context, button == MID_BUTTON_SYNC ? "Sync radio+DSP?" : "Reboot BlueBus?", 0);
+    MIDSettingsButtons(context);
+}
+
+static void MIDFinishAction(MIDContext_t *context, uint8_t confirmed)
+{
+    const char *blocked = MIDActionBlocked(context);
+    if (blocked != NULL || TimerGetMillis() - context->actionStarted >= MID_CONFIRM_TIMEOUT_MS) {
+        confirmed = 0;
+    }
+    if (confirmed && context->mode == MID_MODE_CONFIRM_REBOOT) {
+        // Release the TEL display and let the normal I-Bus loop send it
+        // before resetting the MCU. Never set the bootloader flag.
+        context->mode = MID_MODE_REBOOT;
+        context->actionStarted = TimerGetMillis();
+        IBusCommandMIDSetMode(context->ibus, IBUS_DEVICE_TEL, 0x00);
+        return;
+    }
+    if (confirmed && context->mode == MID_MODE_CONFIRM_SYNC) {
+        EventTriggerCallback(UI_EVENT_AUDIO_SYNC, NULL);
+        MIDSetTempDisplayText(context, "Sync requested", 3);
+    } else if (blocked != NULL) {
+        MIDSetTempDisplayText(context, blocked, 3);
+    }
+    context->mode = MID_MODE_SETTINGS;
+    MenuSingleLineSettingsNextSetting(&context->menuContext, context->menuContext.settingIdx);
+    MIDSettingsButtons(context);
 }
 
 /**
@@ -434,6 +507,9 @@ void MIDIBusIgnitionStatus(void *ctx, uint8_t *pkt)
 void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
 {
     MIDContext_t *context = (MIDContext_t *) ctx;
+    if (pkt[IBUS_PKT_LEN] < 6 || context->mode == MID_MODE_REBOOT) {
+        return;
+    }
     unsigned char btnPressed = pkt[IBUS_PKT_DB3];
     if (context->mode == MID_MODE_ACTIVE) {
         if (btnPressed == MID_BUTTON_PLAYBACK) {
@@ -487,16 +563,29 @@ void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
             BTCommandSetDiscoverable(context->bt, state);
             context->mode = MID_MODE_DISPLAY_OFF;
         }
+    } else if (MIDConfirming(context)) {
+        // Radio keys can have the same codes. Only a separate TEL soft-key
+        // release may confirm, never the action key or a repeated press.
+        if (pkt[IBUS_PKT_DST] == IBUS_DEVICE_TEL &&
+            (btnPressed == MID_BUTTON_BACK || btnPressed == MID_BUTTON_EDIT_SAVE)
+        ) {
+            MIDFinishAction(context, btnPressed == MID_BUTTON_EDIT_SAVE);
+        }
+        if (btnPressed != MID_BUTTON_MODE) {
+            return;
+        }
+        context->mode = MID_MODE_DISPLAY_OFF;
     } else if (context->mode == MID_MODE_SETTINGS) {
         if (btnPressed == MID_BUTTON_BACK) {
             context->mode = MID_MODE_ACTIVE_NEW;
         } else if (btnPressed == MID_BUTTON_EDIT_SAVE) {
-            if (context->menuContext.settingMode == MENU_SINGLELINE_SETTING_MODE_SCROLL_SETTINGS) {
-                IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_EDIT_SAVE, "Save");
-            } else {
-                IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_EDIT_SAVE, "Edit");
-            }
             MenuSingleLineSettingsEditSave(&context->menuContext);
+            MIDSettingsButtons(context);
+        } else if ((btnPressed == MID_BUTTON_SYNC || btnPressed == MID_BUTTON_REBOOT) &&
+            pkt[IBUS_PKT_DST] == IBUS_DEVICE_TEL &&
+            context->menuContext.settingMode == MENU_SINGLELINE_SETTING_MODE_SCROLL_SETTINGS
+        ) {
+            MIDAskAction(context, btnPressed);
         }  else if (btnPressed == MID_BUTTON_PREV_VAL ||
                    btnPressed == MID_BUTTON_NEXT_VAL
         ) {
@@ -590,6 +679,12 @@ void MIDIIBusRADMIDDisplayUpdate(void *ctx, unsigned char *pkt)
 void MIDIBusMIDModeChange(void *ctx, unsigned char *pkt)
 {
     MIDContext_t *context = (MIDContext_t *) ctx;
+    if (context->mode == MID_MODE_REBOOT) {
+        return;
+    }
+    if (MIDConfirming(context) && pkt[IBUS_PKT_DB2] == IBUS_MID_UI_TEL_CLOSE) {
+        context->mode = MID_MODE_DISPLAY_OFF;
+    }
     if (pkt[IBUS_PKT_DB2] == IBUS_MID_UI_TEL_OPEN) {
         if (pkt[IBUS_PKT_DB1] == IBUS_MID_MODE_REQUEST_TYPE_PHYSICAL) {
             if (ConfigGetSetting(CONFIG_SETTING_SELF_PLAY) == CONFIG_SETTING_ON) {
@@ -633,6 +728,22 @@ void MIDTimerMenuWrite(void *ctx)
 {
     MIDContext_t *context = (MIDContext_t *) ctx;
     switch (context->mode) {
+        case MID_MODE_CONFIRM_SYNC:
+        case MID_MODE_CONFIRM_REBOOT:
+            if (TimerGetMillis() - context->actionStarted >= MID_CONFIRM_TIMEOUT_MS ||
+                MIDActionBlocked(context) != NULL
+            ) {
+                MIDFinishAction(context, 0);
+            }
+            break;
+        case MID_MODE_REBOOT:
+            if (TimerGetMillis() - context->actionStarted >= MID_TIMER_MENU_WRITE_INT) {
+                context->mode = MID_MODE_DISPLAY_OFF;
+                if (MIDActionBlocked(context) == NULL) {
+                    UtilsReset();
+                }
+            }
+            break;
         case MID_MODE_ACTIVE_NEW:
             MIDMenuMain(context);
             break;
@@ -653,6 +764,7 @@ void MIDTimerDisplay(void *ctx)
     MIDContext_t *context = (MIDContext_t *) ctx;
     if (context->mode == MID_MODE_OFF ||
         context->mode == MID_MODE_DISPLAY_OFF ||
+        context->mode == MID_MODE_REBOOT ||
         context->ibus->ignitionStatus == IBUS_IGNITION_OFF
     ) {
         return;

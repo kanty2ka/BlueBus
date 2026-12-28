@@ -180,13 +180,13 @@ void MenuSingleLineIBusSensorValueUpdate(void *ctx, uint8_t *type)
 void MenuSingleLineIBusSpeedUpdate(void *ctx, uint8_t *pkt)
 {
     MenuSingleLineContext_t *context = (MenuSingleLineContext_t *) ctx;
-    if (context->activeView != MENU_SINGLELINE_VIEW_OBC) {
-        return;
-    }
+    // Keep the last speed available while the MID is showing Settings.
     uint16_t speed = pkt[IBUS_PKT_DB1] * 2;
     if (context->vehicleSpeed != speed) {
         context->vehicleSpeed = speed;
-        MenuSingleLineOBC(context);
+        if (context->activeView == MENU_SINGLELINE_VIEW_OBC) {
+            MenuSingleLineOBC(context);
+        }
     }
 }
 

@@ -22,6 +22,8 @@
 #define MID_BUTTON_SETTINGS_R 0x43
 #define MID_BUTTON_DEVICES_L 0x45
 #define MID_BUTTON_DEVICES_R 0x46
+#define MID_BUTTON_SYNC MID_BUTTON_DEVICES_L
+#define MID_BUTTON_REBOOT MID_BUTTON_DEVICES_R
 #define MID_BUTTON_PAIR 0x48
 #define MID_BUTTON_BT 0x4A
 #define MID_BUTTON_MODE 0x4B
@@ -42,6 +44,7 @@
 #define MID_DISPLAY_TEXT_SIZE 24
 #define MID_TIMER_DISPLAY_INT 500
 #define MID_TIMER_MENU_WRITE_INT 250
+#define MID_CONFIRM_TIMEOUT_MS 10000UL
 
 #define MID_MODE_OFF 0
 #define MID_MODE_DISPLAY_OFF 1
@@ -53,6 +56,9 @@
 #define MID_MODE_DEVICES_NEW 7
 #define MID_MODE_OBC 8
 #define MID_MODE_OBC_NEW 9
+#define MID_MODE_CONFIRM_SYNC 10
+#define MID_MODE_CONFIRM_REBOOT 11
+#define MID_MODE_REBOOT 12
 
 #define MID_DISPLAY_METADATA_OFF 0
 #define MID_DISPLAY_METADATA_ON 1
@@ -77,6 +83,7 @@ typedef struct MIDContext_t {
     uint8_t displayMetadata: 2;
     uint8_t displayUpdate;
     uint8_t modeChangeStatus;
+    uint32_t actionStarted;
     char mainText[16];
     MenuSingleLineContext_t menuContext;
     UtilsAbstractDisplayValue_t mainDisplay;
