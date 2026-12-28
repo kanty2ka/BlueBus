@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../lib/bt/bt_bc127.h"
+#include "../lib/bt/bt_bm83.h"
 #include "../lib/bt.h"
 #include "../lib/config.h"
 #include "../lib/event.h"
@@ -922,6 +923,9 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
 {
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     uint8_t ignitionStatus = pkt[0];
+    if (ignitionStatus == IBUS_IGNITION_OFF) {
+        BM83SetBLEEnabled(context->bt, 0);
+    }
     // If the ignition status has changed
     if (ignitionStatus != context->ibus->ignitionStatus) {
         // If the first bit is set, the key is in position 1 at least, otherwise

@@ -215,6 +215,15 @@ extern int8_t BTBM83MicGainTable[];
 
 #define BM83_CMD_DISCONNECT_PARAM_ALL 0x1F
 #define BM83_CMD_DISCONNECT_PARAM_HF 0x02
+#define BM83_CMD_DISCONNECT_PARAM_BLE 0x20
+
+// Volatile session state. Zero initialization in BTInit keeps BLE off at boot.
+#define BM83_BLE_OFF 0
+#define BM83_BLE_STARTING 1
+#define BM83_BLE_ADVERTISING 2
+#define BM83_BLE_CONNECTED 3
+#define BM83_BLE_READY 4
+#define BM83_BLE_BUILD "E39 BLE1"
 
 #define BM83_CMD_MMI_ACTION_ACCEPT_CALL 0x04
 #define BM83_CMD_MMI_ACTION_END_CALL 0x06
@@ -389,6 +398,8 @@ extern int8_t BTBM83MicGainTable[];
 #define BM83_UART_START_WORD 0xAA
 
 /* Define commands */
+void BM83SetBLEEnabled(BT_t *, uint8_t);
+void BM83ProcessBLEEvent(BT_t *, uint8_t, const uint8_t *, uint16_t);
 void BM83CommandAVRCPGetCapabilities(BT_t *);
 void BM83CommandAVRCPGetElementAttributesAll(BT_t *);
 void BM83CommandAVRCPRegisterNotification(BT_t *, uint8_t);

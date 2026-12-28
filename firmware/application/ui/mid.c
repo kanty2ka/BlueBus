@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "menu/menu_singleline.h"
+#include "../lib/bt/bt_bm83.h"
 #include "../lib/bt/bt_common.h"
 #include "../lib/bt.h"
 #include "../lib/config.h"
@@ -279,7 +280,8 @@ static void MIDMenuMain(MIDContext_t *context)
 
 static uint8_t MIDConfirming(MIDContext_t *context)
 {
-    return context->mode == MID_MODE_CONFIRM_SYNC || context->mode == MID_MODE_CONFIRM_REBOOT;
+    return context->mode == MID_MODE_CONFIRM_SYNC || context->mode == MID_MODE_CONFIRM_REBOOT ||
+        context->mode == MID_MODE_CONFIRM_BLE_ON || context->mode == MID_MODE_CONFIRM_BLE_OFF;
 }
 
 static void MIDSettingsButtons(MIDContext_t *context)
@@ -292,12 +294,13 @@ static void MIDSettingsButtons(MIDContext_t *context)
     IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_NEXT_VAL, confirm ? "    " : "   >");
     IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_SYNC, confirm || editing ? "    " : "Sync");
     IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_REBOOT, confirm || editing ? "    " : "Boot");
+    IBusCommandMIDMenuWriteSingle(ibus, MID_BUTTON_BLE,
+        !confirm && !editing && context->bt->type == BT_BTM_TYPE_BM83 ? " BLE" : "    ");
 }
 
 static void MIDMenuSettings(MIDContext_t *context)
 {
     context->mode = MID_MODE_SETTINGS;
-    IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_OBC, "    ");
     strncpy(context->mainText, "Settings", 9);
     MenuSingleLineSettings(&context->menuContext);
     IBusCommandMIDMenuWriteSingle(context->ibus, MID_BUTTON_BACK, "Back");
@@ -330,12 +333,21 @@ static void MIDAskAction(MIDContext_t *context, uint8_t button)
         MIDSetTempDisplayText(context, blocked, 3);
         return;
     }
-    context->mode = button == MID_BUTTON_SYNC ? MID_MODE_CONFIRM_SYNC : MID_MODE_CONFIRM_REBOOT;
+    const char *prompt;
+    if (button == MID_BUTTON_BLE) {
+        // Remember the requested action even if USB changes the state before OK.
+        uint8_t start = context->bt->bleState == BM83_BLE_OFF;
+        context->mode = start ? MID_MODE_CONFIRM_BLE_ON : MID_MODE_CONFIRM_BLE_OFF;
+        prompt = start ? "Start BLE?" : "Stop BLE?";
+    } else {
+        context->mode = button == MID_BUTTON_SYNC ? MID_MODE_CONFIRM_SYNC : MID_MODE_CONFIRM_REBOOT;
+        prompt = button == MID_BUTTON_SYNC ? "Sync radio+DSP?" : "Reboot BlueBus?";
+    }
     context->actionStarted = TimerGetMillis();
     // Replace scrolling text immediately, before making OK available.
     context->tempDisplay.status = MID_DISPLAY_STATUS_OFF;
     context->mainDisplay.timeout = 0;
-    MIDSetMainDisplayText(context, button == MID_BUTTON_SYNC ? "Sync radio+DSP?" : "Reboot BlueBus?", 0);
+    MIDSetMainDisplayText(context, prompt, 0);
     MIDSettingsButtons(context);
 }
 
@@ -356,6 +368,12 @@ static void MIDFinishAction(MIDContext_t *context, uint8_t confirmed)
     if (confirmed && context->mode == MID_MODE_CONFIRM_SYNC) {
         EventTriggerCallback(UI_EVENT_AUDIO_SYNC, NULL);
         MIDSetTempDisplayText(context, "Sync requested", 3);
+    } else if (confirmed && (context->mode == MID_MODE_CONFIRM_BLE_ON ||
+        context->mode == MID_MODE_CONFIRM_BLE_OFF)
+    ) {
+        uint8_t start = context->mode == MID_MODE_CONFIRM_BLE_ON;
+        BM83SetBLEEnabled(context->bt, start);
+        MIDSetTempDisplayText(context, start ? "BLE requested" : "BLE off", 3);
     } else if (blocked != NULL) {
         MIDSetTempDisplayText(context, blocked, 3);
     }
@@ -620,7 +638,8 @@ void MIDIBusMIDButtonPress(void *ctx, unsigned char *pkt)
         } else if (btnPressed == MID_BUTTON_EDIT_SAVE) {
             MenuSingleLineSettingsEditSave(&context->menuContext);
             MIDSettingsButtons(context);
-        } else if ((btnPressed == MID_BUTTON_SYNC || btnPressed == MID_BUTTON_REBOOT) &&
+        } else if ((btnPressed == MID_BUTTON_SYNC || btnPressed == MID_BUTTON_REBOOT ||
+            (btnPressed == MID_BUTTON_BLE && context->bt->type == BT_BTM_TYPE_BM83)) &&
             pkt[IBUS_PKT_DST] == IBUS_DEVICE_TEL &&
             context->menuContext.settingMode == MENU_SINGLELINE_SETTING_MODE_SCROLL_SETTINGS
         ) {
@@ -771,6 +790,8 @@ void MIDTimerMenuWrite(void *ctx)
     switch (context->mode) {
         case MID_MODE_CONFIRM_SYNC:
         case MID_MODE_CONFIRM_REBOOT:
+        case MID_MODE_CONFIRM_BLE_ON:
+        case MID_MODE_CONFIRM_BLE_OFF:
             if (TimerGetMillis() - context->actionStarted >= MID_CONFIRM_TIMEOUT_MS ||
                 MIDActionBlocked(context) != NULL
             ) {

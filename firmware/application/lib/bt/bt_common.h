@@ -276,6 +276,7 @@ typedef struct BTConnection_t {
  *         type - BM83 or BC127
  *         connectable - The current connectable state (0 = Off, 1 = On)
  *         discoverable - The current discoverable state (0 = Off, 1 = On)
+ *         bleState - Locally enabled BM83 test session, independent of Classic
  *         avrcpStatus - The required AVRCP updates
  *         metadataStatus - Tracks if the metadata is new, so we can publish it
  *         playbackStatus - If we're paused or playing
@@ -305,6 +306,7 @@ typedef struct BT_t {
     uint8_t type: 1;
     uint8_t connectable: 1;
     uint8_t discoverable: 1;
+    uint8_t bleState: 3;
     uint8_t avrcpUpdates: 2;
     uint8_t metadataStatus: 1;
     uint8_t playbackStatus: 1;

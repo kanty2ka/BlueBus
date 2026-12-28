@@ -377,11 +377,15 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         };
         BM83SendCommand(cli.bt, command, sizeof(command));
     } else if (UtilsStricmp(msgBuf[1], "BLE") == 0) {
-        if (UtilsStricmp(msgBuf[2], "CONN") == 0) {
-            uint8_t cmd[] = {0x29, 0x01, 0x01};
-            BM83SendCommand(cli.bt, cmd, sizeof(cmd));
+        if (delimCount != 3 || msgBuf[2] == NULL) {
+            CLIWrite("BT BLE CONN/OFF/STAT/ADVR/ANCS/GATT\r\n");
+            *cmdSuccess = 0;
+        } else if (UtilsStricmp(msgBuf[2], "CONN") == 0) {
+            BM83SetBLEEnabled(cli.bt, 1);
+        } else if (UtilsStricmp(msgBuf[2], "OFF") == 0) {
+            BM83SetBLEEnabled(cli.bt, 0);
         } else if (UtilsStricmp(msgBuf[2], "STAT") == 0) {
-            uint8_t cmd[] = {0x29, 0x00};
+            uint8_t cmd[] = {BM83_CMD_LE_SIGNALING_CMD, 0x00};
             BM83SendCommand(cli.bt, cmd, sizeof(cmd));
         } else if (UtilsStricmp(msgBuf[2], "ADVR") == 0) {
             uint8_t cmd[] = {0x29, 0x04, 0x00};
@@ -392,6 +396,8 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         } else if (UtilsStricmp(msgBuf[2], "GATT") == 0) {
             uint8_t cmd[] = {0x2D, 0x04};
             BM83SendCommand(cli.bt, cmd, sizeof(cmd));
+        } else {
+            *cmdSuccess = 0;
         }
     } else if (UtilsStricmp(msgBuf[1], "LIST") == 0) {
         BM83CommandReadPairedDevices(cli.bt);
@@ -463,13 +469,6 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
                 }
             }
         }
-    } else if (UtilsStricmp(msgBuf[1], "BLE") == 0) {
-        uint8_t command[] = {
-            BM83_CMD_LE_SIGNALING_CMD,
-            0x01,
-            0x01
-        };
-        BM83SendCommand(cli.bt, command, sizeof(command));
     } else if (UtilsStricmp(msgBuf[1], "TIME") == 0) {
         BM83CommandVendorATCommand(cli.bt, "+CLLK?");
     } else if (UtilsStricmp(msgBuf[1], "BLDN") == 0) {
@@ -641,7 +640,9 @@ void CLIProcess()
                 msgBuf[i++] = p;
                 p = strtok(0x00, " ");
             }
-            if (UtilsStricmp(msgBuf[0], "BOOTLOADER") == 0) {
+            if (i == 0) {
+                cmdSuccess = 0;
+            } else if (UtilsStricmp(msgBuf[0], "BOOTLOADER") == 0) {
                 CLIWrite("Rebooting into bootloader\r\n");
                 uint32_t now = TimerGetMillis();
                 // Wait 15ms before going into the bootloader
@@ -650,7 +651,9 @@ void CLIProcess()
                 ConfigSetBootloaderMode(0x01);
                 UtilsReset();
             } else if (UtilsStricmp(msgBuf[0], "BT") == 0) {
-                if (UtilsStricmp(msgBuf[1], "AT") == 0) {
+                if (i < 2) {
+                    cmdSuccess = 0;
+                } else if (UtilsStricmp(msgBuf[1], "AT") == 0) {
                     if (delimCount == 3) {
                         if (cli.bt->type == BT_BTM_TYPE_BC127) {
                             BC127CommandAT(cli.bt, msgBuf[2]);
@@ -691,7 +694,7 @@ void CLIProcess()
                 } else if (cli.bt->type == BT_BTM_TYPE_BC127) {
                     CLICommandBTBC127(msgBuf, &cmdSuccess, delimCount);
                 } else {
-                    CLICommandBTBM83(msgBuf, &cmdSuccess, delimCount);
+                    CLICommandBTBM83(msgBuf, &cmdSuccess, i);
                 }
             } else if (UtilsStricmp(msgBuf[0], "GET") == 0) {
                 if (UtilsStricmp(msgBuf[1], "BYTE") == 0 && delimCount == 3) {
@@ -1128,6 +1131,7 @@ void CLIProcess()
                 char version[9] = {0};
                 ConfigGetFirmwareVersionString(version);
                 CLIWrite("BlueBus Firmware: %s\r\n", version);
+                CLIWrite("Build: " BM83_BLE_BUILD "\r\n");
                 CLIWrite("Serial Number: %u\r\n", ConfigGetSerialNumber());
                 CLIWrite("Build Date: %d/%d\r\n", ConfigGetBuildWeek(), ConfigGetBuildYear());
                 CLIWrite("Hardware Revision: %d\r\n", BOARD_VERSION_STATUS + 1);
@@ -1151,7 +1155,8 @@ void CLIProcess()
                     CLIWrite("    BT PAIR - Enter Pairing Mode\r\n");
                     CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
                     CLIWrite("    BT NAME <name> - Set the Bluetooth name, up to 23 chars. Display the name, when run without params\r\n");
-                    CLIWrite("    BT BLE - Enter BLE Mode\r\n");
+                    CLIWrite("    BT BLE CONN/OFF/STAT - Start, stop or query BLE\r\n");
+                    CLIWrite("    BT BLE ADVR/ANCS/GATT - BM83 diagnostics\r\n");
                     CLIWrite("    BT PLAY - Send the AVRCP Play Command\r\n");
                     CLIWrite("    BT PAUSE - Send the AVRCP Pause Command\r\n");
                     CLIWrite("    BT RESTORE - Reset the BM83\r\n");

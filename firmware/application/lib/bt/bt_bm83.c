@@ -961,6 +961,7 @@ void BM83ProcessEventBTMStatus(BT_t *bt, uint8_t *data, uint16_t length)
     switch (data[BM83_FRAME_DB0]) {
         case BM83_DATA_BTM_STATUS_POWER_OFF: {
             LogDebug(LOG_SOURCE_BT, "BT: Power Off");
+            bt->bleState = BM83_BLE_OFF;
             bt->powerState = BT_STATE_OFF;
             bt->status = BT_STATUS_OFF;
             break;
@@ -1691,27 +1692,38 @@ void BM83Process(BT_t *bt)
             for (i = 0; i < trashCount; i++) {
                 trashBytes[i] = CharQueueNext(&bt->uart.rxQueue);
             }
-            hasStartWord = 1;
             LogDebugByteArray(LOG_SOURCE_BT, trashBytes, trashCount, 0, "BT: Trash Bytes");
+        }
+        // Discarding noise may have left only a partial header.
+        queueSize = CharQueueGetSize(&bt->uart.rxQueue);
+        if (queueSize < BM83_FRAME_SIZE_MIN) {
+            UARTReportErrors(&bt->uart);
+            return;
         }
         uint8_t lengthHigh = CharQueueGetOffset(&bt->uart.rxQueue, 1);
         uint8_t lengthLow = CharQueueGetOffset(&bt->uart.rxQueue, 2);
-        uint16_t frameLength = (lengthLow & 0xFF) | (lengthHigh << 8);
-        // Get the queue size again in case it has changed
-        queueSize = CharQueueGetSize(&bt->uart.rxQueue) - BM83_FRAME_CTRL_BYTE_COUNT;
-        if (queueSize >= frameLength && frameLength > 0) {
+        uint16_t frameLength = lengthLow | ((uint16_t)lengthHigh << 8);
+        if (frameLength == 0 || frameLength > BM83_FRAME_DATA_MAX + 1) {
+            // An impossible length must not block all subsequent events.
+            CharQueueNext(&bt->uart.rxQueue);
+            LogError("BT: Invalid frame length: %u", (unsigned)frameLength);
+        } else if (queueSize >= frameLength + BM83_FRAME_CTRL_BYTE_COUNT) {
             uint16_t dataLength = frameLength - 1;
-            if (dataLength > BM83_FRAME_DATA_MAX) {
-                LogError("BT: Frame too large: %d", dataLength);
-                return;
-            }
             uint16_t frameSize = frameLength + BM83_FRAME_CTRL_BYTE_COUNT;
             uint8_t rawFrame[frameSize];
             uint16_t i;
-            for (i = 0; i < frameSize; i++) {
+            uint8_t checksum = 0;
+            rawFrame[0] = CharQueueNext(&bt->uart.rxQueue);
+            for (i = 1; i < frameSize; i++) {
                 rawFrame[i] = CharQueueNext(&bt->uart.rxQueue);
+                checksum += rawFrame[i];
             }
             uint8_t event = rawFrame[BM83_OFFSET_EVENT_CODE];
+            if (checksum != 0) {
+                LogError("BT: Invalid checksum for event %02X", event);
+                UARTReportErrors(&bt->uart);
+                return;
+            }
             uint8_t eventData[BM83_FRAME_DATA_MAX];
             // lastIdx is the index of the checksum
             uint16_t lastIdx = frameSize - 1;
@@ -1725,6 +1737,11 @@ void BM83Process(BT_t *bt)
             if (event != BM83_EVT_COMMAND_ACK) {
                 uint8_t ack[] = {BM83_CMD_EVENT_ACK, event};
                 BM83SendCommand(bt, ack, sizeof(ack));
+            }
+            if (event == BM83_EVT_LE_SIGNALING_EVENT || event == BM83_EVT_REPORT_SPP_IAP_DATA ||
+                event == BM83_EVT_COMMAND_ACK
+            ) {
+                BM83ProcessBLEEvent(bt, event, eventData, dataLength);
             }
             if (event == BM83_EVT_AVC_SPECIFIC_RSP) {
                 BM83ProcessEventAVCSpecificRsp(bt, eventData, dataLength);
