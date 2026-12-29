@@ -28,6 +28,14 @@ void BM83SetBLEEnabled(BT_t *bt, uint8_t enable)
     if (bt->type != BT_BTM_TYPE_BM83) {
         return;
     }
+    if (bt->bleState >= BM83_BLE_MBA) {
+        // The MBA sequence serializes its 0x29 commands. Let it finish the
+        // current command before restoring the ordinary profile on shutdown.
+        if (!enable && bt->bleState == BM83_BLE_MBA) {
+            bt->bleState = BM83_BLE_MBA_STOP;
+        }
+        return;
+    }
     if (enable) {
         if (bt->bleState == BM83_BLE_OFF) {
             bt->bleState = BM83_BLE_STARTING;
@@ -81,7 +89,7 @@ static void BM83BLEReply(BT_t *bt, uint8_t channel, const uint8_t *request, uint
 
 void BM83ProcessBLEEvent(BT_t *bt, uint8_t event, const uint8_t *data, uint16_t length)
 {
-    if (bt->bleState == BM83_BLE_OFF) {
+    if (bt->bleState == BM83_BLE_OFF || bt->bleState >= BM83_BLE_MBA) {
         return;
     }
     if (event == BM83_EVT_COMMAND_ACK) {

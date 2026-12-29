@@ -63,10 +63,15 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 
 ### E39 USB diagnostics
 
-The [CLI1 guide](docs/e39-cli.md) covers USB installation, querying the
+The [CLI2 guide](docs/e39-cli.md) covers USB installation, querying the
 BM83 with `BT VERSION`, checking Classic and BLE connections, and using
 `GET AUDIO`, `GET DSP` and `GET KEY` in a parked car. These commands
 read settings and status without changing the BM83 firmware.
+
+For a separate iPad discovery test, start with BLE off and use
+`BT BLE MBA ON` over USB. This requests non-connectable advertising
+with FEDA service data. End the test with `BT BLE MBA OFF` before using
+the normal BLE session. The test is off at boot and provides no OTA update.
 
 ### MID temperature display
 

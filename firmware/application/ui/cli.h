@@ -46,6 +46,10 @@ typedef struct CLI_t {
 void CLIInit(UART_t *, BT_t *, IBus_t *);
 void CLIDiagnosticsInit(BT_t *);
 void CLIDiagnosticsProcess(BT_t *);
+void CLIMBAInit(BT_t *);
+void CLIMBAProcess(BT_t *);
+uint8_t CLIMBACommand(BT_t *, const char *);
+uint8_t CLIBLEQueryPending(void);
 uint8_t CLIQueryBM83Version(BT_t *, const char *);
 uint8_t CLIQueryBM83Status(BT_t *, uint8_t);
 void CLIShowAudio(const CLI_t *, uint8_t);

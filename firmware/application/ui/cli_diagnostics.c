@@ -84,6 +84,11 @@ uint8_t CLIQueryBM83Status(BT_t *bt, uint8_t le)
     return StartQuery(bt, le ? &ble : &classic, 1);
 }
 
+uint8_t CLIBLEQueryPending(void)
+{
+    return pending == &ble;
+}
+
 static void FinishQuery(BT_t *bt)
 {
     EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
@@ -106,7 +111,40 @@ void CLIDiagnosticsProcess(BT_t *bt)
     }
 }
 
-static void ShowReply(const uint8_t *d)
+// A 14-byte body can contain a NUL-padded product ID or arbitrary binary data.
+// UART 2.06 also returns a 22-byte variant of 0x38. Preserve the extra byte
+// without assuming the offsets of the documented 21-byte layout.
+static void ShowIC(const uint8_t *d, uint16_t length)
+{
+    const char *hex = "0123456789ABCDEF";
+    char body[29];
+    uint8_t i = 0;
+    while (i < 14 && d[i] >= 0x20 && d[i] <= 0x7E) {
+        body[i] = d[i];
+        i++;
+    }
+    body[i] = '\0';
+    uint8_t end = i;
+    while (end < 14 && d[end] == 0) {
+        end++;
+    }
+    if (!i || end != 14) {
+        for (i = 0; i < 14; i++) {
+            body[2 * i] = hex[d[i] >> 4];
+            body[2 * i + 1] = hex[d[i] & 15];
+        }
+        body[28] = '\0';
+    }
+    if (length == 22) {
+        CLIWrite("BM83 IC: %s raw=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
+            body, d[14], d[15], d[16], d[17], d[18], d[19], d[20], d[21]);
+    } else {
+        CLIWrite("BM83 IC: %s ROM=%02X.%02X segment=%02X table=%02X.%02X DSP=%02X.%02X\r\n",
+            body, d[14], d[15], d[16], d[17], d[18], d[19], d[20]);
+    }
+}
+
+static void ShowReply(const uint8_t *d, uint16_t length)
 {
     if (pending == &ble) {
         static const char *const states[] = {"Standby", "Advertising", "Scanning", "Connected"};
@@ -122,24 +160,17 @@ static void ShowReply(const uint8_t *d)
             d[0] < 7 ? states[d[0]] : "Unknown", d[0], (profiles & 3) != 0,
             (profiles & 4) != 0, (profiles & 8) != 0, d[5], d[6]);
     } else if (pending->event == BM83_EVT_REPORT_IC_VERSION_INFO) {
-        // The 14-byte body ID is binary, not a NUL-terminated string.
-        char body[29];
-        const char *hex = "0123456789ABCDEF";
-        uint8_t i;
-        for (i = 0; i < 14; i++) {
-            body[2 * i] = hex[d[i] >> 4];
-            body[2 * i + 1] = hex[d[i] & 15];
-        }
-        body[28] = '\0';
-        CLIWrite("BM83 IC: %s ROM=%02X.%02X segment=%02X table=%02X.%02X DSP=%02X.%02X\r\n",
-            body, d[14], d[15], d[16], d[17], d[18], d[19], d[20]);
+        ShowIC(d, length);
     } else if (pending->argument == 0x05) {
+        if (length == 4) {
+            d++; // Tagged form starts with the requested type.
+        }
         // Never forward arbitrary control characters to the terminal.
-        if (d[1] >= 32 && d[1] <= 126 && d[2] >= 32 && d[2] <= 126 &&
-            d[3] >= 32 && d[3] <= 126) {
-            CLIWrite("BM83 PROJECT: %c%c%c\r\n", d[1], d[2], d[3]);
+        if (d[0] >= 32 && d[0] <= 126 && d[1] >= 32 && d[1] <= 126 &&
+            d[2] >= 32 && d[2] <= 126) {
+            CLIWrite("BM83 PROJECT: %c%c%c\r\n", d[0], d[1], d[2]);
         } else {
-            CLIWrite("BM83 PROJECT: %02X %02X %02X\r\n", d[1], d[2], d[3]);
+            CLIWrite("BM83 PROJECT: %02X %02X %02X\r\n", d[0], d[1], d[2]);
         }
     } else if (pending->length == 5) {
         CLIWrite("BM83 %s: %02X.%02X.%02X%02X\r\n", pending->name, d[1], d[2], d[3], d[4]);
@@ -174,7 +205,15 @@ static void QueryReply(void *ctx, uint8_t *frame)
         // Ignore unrelated LE events and delayed replies for another version.
         uint8_t unavailable = event == BM83_EVT_READ_BTM_VERSION_REPLY &&
             length == 3 && d[0] == 0xFF && d[1] == 0xFF && d[2] == 0xFF;
-        if (length && !unavailable && (event == BM83_EVT_READ_BTM_VERSION_REPLY || pending == &ble) &&
+        // MSPK2 1.3 returns just the three project letters, without type 05.
+        // Do not mistake unrelated, late three-byte FW/UART replies for a project.
+        uint8_t bareProject = event == BM83_EVT_READ_BTM_VERSION_REPLY &&
+            pending->argument == 0x05 && length == 3 &&
+            d[0] >= 'A' && d[0] <= 'Z' && d[1] >= 'A' && d[1] <= 'Z' &&
+            d[2] >= 'A' && d[2] <= 'Z';
+        uint8_t longIC = event == BM83_EVT_REPORT_IC_VERSION_INFO && length == 22;
+        if (length && !unavailable && !bareProject &&
+            (event == BM83_EVT_READ_BTM_VERSION_REPLY || pending == &ble) &&
             d[0] != pending->argument
         ) {
             return;
@@ -182,11 +221,11 @@ static void QueryReply(void *ctx, uint8_t *frame)
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
         if (unavailable) {
             CLIWrite("BM83 %s: unavailable (FF FF FF)\r\n", pending->name);
-        } else if (length != pending->length) {
+        } else if (length != pending->length && !bareProject && !longIC) {
             CLIWrite("BM83 %s: unexpected length %u (expected %u)\r\n",
                 pending->name, length, pending->length);
         } else {
-            ShowReply(d);
+            ShowReply(d, length);
         }
     }
     FinishQuery(ctx);
@@ -204,6 +243,7 @@ void CLIDiagnosticsInit(BT_t *bt)
     pending = NULL;
     codecSeen = 0;
     if (bt->type == BT_BTM_TYPE_BM83) {
+        CLIMBAInit(bt);
         EventRegisterCallback(BT_EVENT_BM83_REPLY, &QueryReply, bt);
         EventRegisterCallback(BT_EVENT_DSP_STATUS, &RecordCodec, bt);
     }

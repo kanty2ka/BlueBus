@@ -1,15 +1,17 @@
-# BlueBus im E39 – USB-Diagnose mit CLI1
+# BlueBus im E39 – USB-Diagnose mit CLI2
 
-**1.4.43 E39 CLI1** erweitert die USB-Konsole der BlueBus-Anwendung auf dem PIC24. Die BM83-Firmware, die Modulkonfiguration und der USB-Bootloader bleiben unverändert. Die vier bisherigen [BLE-Testanfragen](e39-ble.md) bleiben verfügbar. Über BLE meldet `VERSION` jetzt `1.4.43 E39 CLI1`. Die neuen Diagnosebefehle bedienst du in PuTTY über USB.
+**1.4.43 E39 CLI2** korrigiert die Versionsanzeige bei BM83-Modulen mit UART 2.06 und ergänzt einen freiwilligen Test für die Gerätesuche der iPad-App Microchip Bluetooth Audio (MBA). Das Update betrifft die BlueBus-Anwendung auf dem PIC24. Die BM83-Firmware, die gespeicherte Modulkonfiguration und der USB-Bootloader bleiben unverändert.
+
+Im normalen BLE-Modus bleiben die vier [Testanfragen](e39-ble.md) verfügbar. Über BLE meldet `VERSION` jetzt `1.4.43 E39 CLI2`. Den MBA-Test startest du ausschließlich in PuTTY über USB.
 
 ## Installation über USB
 
-1. Notiere deine Einstellungen und halte die bisherige [BLE1-Datei](../releases/firmware/bluebus_1_4_43_e39_ble1.hex) für eine Rückkehr bereit. Lade [bluebus_1_4_43_e39_cli1.hex](../releases/firmware/bluebus_1_4_43_e39_cli1.hex) mit **Download raw file** herunter.
-2. Schließe PuTTY. Öffne am PC in Chrome oder Edge das [BlueBus Firmware Tool](https://www.bluebus.dev/firmware). Wähle **Connect Device → Local File**, prüfe den Dateinamen mit `_cli1.hex` und starte **Flash Firmware**. Halte USB und Stromversorgung bis zum Abschluss verbunden.
-3. Trenne die Verbindung im Firmware Tool. Öffne PuTTY und sende `VERSION`. Prüfe beide Angaben, `BlueBus Firmware: 1.4.43` und `Build: E39 CLI1`.
+1. Notiere deine Einstellungen und halte die [bisherige CLI1-Datei](../releases/firmware/bluebus_1_4_43_e39_cli1.hex) für eine Rückkehr bereit. Lade [bluebus_1_4_43_e39_cli2.hex](../releases/firmware/bluebus_1_4_43_e39_cli2.hex) mit **Download raw file** herunter.
+2. Schließe PuTTY. Öffne am PC in Chrome oder Edge das [BlueBus Firmware Tool](https://www.bluebus.dev/firmware). Wähle **Connect Device → Local File**, prüfe den Dateinamen mit `_cli2.hex` und starte **Flash Firmware**. Halte USB und Stromversorgung bis zum Abschluss verbunden. Die HEX-Datei ist ausschließlich für dieses USB-Verfahren bestimmt.
+3. Trenne die Verbindung im Firmware Tool. Öffne PuTTY und sende `VERSION`. Prüfe beide Angaben, `BlueBus Firmware: 1.4.43` und `Build: E39 CLI2`.
 
-SHA-256 der CLI1-Datei
-`8db171f856595d63af08cfd633b9eb8a78f0fd4fa3ca68b16b60c0d4d5aca6e6`
+SHA-256 der CLI2-Datei
+`318117326cf02129aab740dc1a986219b254199f0780f82868ae759805c001db`
 
 ## Am Schreibtisch
 
@@ -23,7 +25,7 @@ Bei eingeschaltetem BlueBus mit BM83 reicht die USB-Konsole. Du brauchst weder d
 | `BT VERSION DETAIL` | Ausführliche Firmwareversion einschließlich Build |
 | `BT VERSION DSP` | Version des internen Audioprozessors im BM83 |
 | `BT VERSION UART` | Version des seriellen Befehlsprotokolls |
-| `BT VERSION IC` | Chipkennung sowie ROM-, Segment-, Tabellen- und DSP-Angaben |
+| `BT VERSION IC` | Chipkennung und je nach Antwortformat benannte Versionsfelder oder zusätzliche Rohdaten |
 | `BT VERSION PROJECT` | Projektkürzel der Modulfirmware, sofern verfügbar |
 | `BT STATUS` | Classic-Verbindung, A2DP, AVRCP, HFP und Streaming |
 | `BT BLE STAT` | BLE-Zustand und Aktivität von Transparent UART und ANCS |
@@ -37,6 +39,28 @@ Bei den BM83-Abfragen bestätigt `OK` die Annahme durch die Konsole. Die Daten f
 * Bei `BM83 busy` läuft noch eine Abfrage. Warte deren Abschluss ab und sende den neuen Befehl erneut.
 
 `BT BLE STAT` fragt den Zustand ab. Zum Aktivieren dient weiterhin `BT BLE CONN`. Bei `Connected` mit `Transparent UART=inactive` besteht die Funkverbindung, der Datendienst ist aber noch inaktiv. Aktiviere in nRF Connect die Benachrichtigungen für TX und prüfe erneut. Die Abfrage allein erklärt keine leere Android-Dienstliste.
+
+### Versionsanzeige mit UART 2.06
+
+Bei MSPK2 1.3 kann die IC-Antwort 22 Datenbytes enthalten. CLI2 zeigt die lesbare Kennung `BM83_MSPK20` und dahinter die übrigen acht Bytes als `raw`. Eine Zuordnung der zusätzlichen Bytes zu ROM- oder DSP-Feldern ist für dieses Format ungesichert. Das dokumentierte Format mit 21 Datenbytes funktioniert weiterhin.
+
+Als Projektkennung akzeptiert CLI2 bei laufender Projektabfrage auch drei Buchstaben ohne vorangestelltes Typbyte. `PBA` steht beim Build `01.03.0008` für die PBAP-Variante mit Telefonbuchzugriff. `BT VERSION DSP` bezieht sich dabei auf den Audioprozessor im BM83. Die Einstellung für den BMW-Verstärker liefert `GET DSP`.
+
+### Optionaler MBA-Test mit dem iPad
+
+**Ziel ist ein Eintrag in der Geräteliste.** Der Test fordert einen BLE-Modus an, in dem das Modul auf Scans antwortet und keine Verbindung annimmt. Die regulären BLE-Anfragen pausieren. Es gibt keine Freigabe für Firmwareupdates, DSP-Einstellungen oder das Weiterleiten von App-Befehlen.
+
+1. Trenne nRF Connect und andere BLE-Clients. Sende `BT BLE OFF`, warte eine Sekunde und prüfe mit `BT BLE STAT`, ob `Standby (00)` erscheint. Direkt nach einem Neustart ist der MBA-Test aus.
+2. Sende `BT BLE MBA ON`. Warte nach `OK` auf **`BM83 MBA: ON - Advertising (01), FEDA scan only`**. Das bedeutet, dass der BM83 die Befehle angenommen hat und den Werbebetrieb meldet. `BT BLE MBA STAT` fragt den Zustand erneut ab.
+3. Öffne Microchip Bluetooth Audio auf dem iPad, erlaube der App Bluetooth und aktualisiere die Suche. Achte auf `BLE_BM83SDK`. Die Anzeige in der Liste genügt. Starte kein Update.
+4. Falls der Eintrag fehlt, prüfe parallel im Android-Scanner von nRF Connect bei **RAW** den Abschnitt mit `14 16 DA FE 10`. Du kannst dazu ohne Verbindung scannen. Fehlt der Abschnitt, protokolliere beim nächsten Versuch mit `SET LOG BT ON` die Antworten auf `BT BLE MBA ON`. Schalte das Protokoll anschließend wieder aus, sofern es zuvor aus war. Teile keine Geräteadressen oder Telefondaten.
+5. Sende `BT BLE MBA OFF` und warte auf **`BM83 MBA: OFF`**. Der Test endet auch über `BT BLE OFF`, die Stoppfunktion am MID oder eine empfangene Meldung „Zündung aus“. BLE bleibt danach aus. Für das normale `e39` → `Hallo E39` starte es mit `BT BLE CONN` erneut und aktiviere die TX-Benachrichtigungen in nRF Connect.
+
+Bei `rejected` oder `timeout` gibt die Konsole den betroffenen Schritt aus. Bei `restore unconfirmed` bleibt der normale BLE-Start gesperrt. Wiederhole `BT BLE MBA OFF`. Falls die Meldung bleibt, trenne am Prüfstand nach Abschluss aller USB-Vorgänge sämtliche Stromquellen kurz und starte neu.
+
+Der Test überträgt Servicedaten mit der Kennung `FEDA` und Kategorie 1. Die Felder für die Classic-Adresse, Lautsprechergruppe und Steuerfunktionen bleiben null. Für die Rückkehr verwendet CLI2 das bekannte E39-Profil mit Flags `1A` und dem Namen `BLE_BM83SDK` in der Scan-Antwort. Abweichende eigene Werbedaten kann CLI2 nicht auslesen und rekonstruieren. Die App-Erkennung und das Verhalten des realen BM83 müssen noch am Gerät überprüft werden.
+
+Grundlage sind [Microchips PIC32-Beispiel für MSPK2 1.3](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083_Turnkey_1.2.0.zip) mit `BLE_SetAdvData` und der [iOS-Quellcode der MBA-App 1.6.4](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083-Turnkey-Software-and-Tools-v1.3.1.zip) mit `CBController.m` und `BLEAdapter.swift`. Der Test verändert die BLE-Werbedaten. Die separate Frage nach der leeren Android-GATT-Liste bleibt offen.
 
 ## Im stehenden E39
 
@@ -61,10 +85,10 @@ Die Konsole verwendet nur bereits empfangene I-Bus-Meldungen. Die beiden Beobach
 
 ## Tests und Build
 
-Die Tests unter Linux verwenden GCC mit AddressSanitizer und UndefinedBehaviorSanitizer sowie simulierte UART- und I-Bus-Nachrichten. Für den Firmware-Build werden Microchip XC16 2.10 und PIC24F-GA-GB_DFP 1.9.336 benötigt. Setze `XC16_DFP` auf das Unterverzeichnis `xc16` des Pakets. Führe die Befehle im Stammverzeichnis des CLI1-Commits aus.
+Die Tests unter Linux verwenden GCC mit AddressSanitizer und UndefinedBehaviorSanitizer sowie simulierte UART- und I-Bus-Nachrichten. Für den Firmware-Build werden Microchip XC16 2.10 und PIC24F-GA-GB_DFP 1.9.336 benötigt. Setze `XC16_DFP` auf das Unterverzeichnis `xc16` des Pakets. Führe die Befehle im Stammverzeichnis des CLI2-Commits aus.
 
 ```sh
 bash tests/cli/run.sh
 bash utility/build_application.sh
-cmp firmware/application/build/xc16/bluebus.hex releases/firmware/bluebus_1_4_43_e39_cli1.hex
+cmp firmware/application/build/xc16/bluebus.hex releases/firmware/bluebus_1_4_43_e39_cli2.hex
 ```

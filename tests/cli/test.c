@@ -110,7 +110,7 @@ static void versions(void)
 {
     command("vErSioN");
     expect("BlueBus Firmware: 1.4.43");
-    expect("Build: E39 CLI1");
+    expect("Build: E39 CLI2");
     assert(!writes);
     command("bt  VerSion");
     query(1, 8, 1);
@@ -144,6 +144,52 @@ static void versions(void)
     reply(0x18, 5, 0x1B, 0x0D, 0);
     expect("PROJECT: 1B 0D 00");
     assert(!strchr(output, 0x1B));
+}
+
+// MSPK2 1.3, PBAP target: the project reply has no type byte.
+static void versions206(void)
+{
+    unsigned before = writes;
+    command("BT VERSION");
+    reply(0, 8, 0);
+    reply(0x18, 1, 1, 3);
+    reply(0, 8, 0);
+    reply(0x18, 3, 1, 3, 0, 8);
+    reply(0, 8, 0);
+    reply(0x18, 4, 1, 4, 0, 6);
+    reply(0, 8, 0);
+    reply(0x18, 0, 2, 6);
+    query(before + 5, 0x32, 0);
+    reply(0, 0x32, 0);
+    // Both the padded ID and the eight trailing bytes are bounded fields.
+    reply(0x38, 'B','M','8','3','_','M','S','P','K','2','0',0,0,0, 0,1,3,0,1,0,0,1);
+    query(before + 6, 8, 5);
+    reply(0, 8, 0);
+    reply(0x18, 1, 1, 3); // stale FW reply
+    reply(0x18, 0x1B, 'B', 'A');
+    assert(!strstr(output, "PROJECT:"));
+    reply(0x18, 0x50, 0x42, 0x41);
+    TimerCurrentMillis += 1300;
+    CLIProcess();
+    expect("FW: 01.03");
+    expect("DETAIL: 01.03.0008");
+    expect("DSP: 01.04.0006");
+    expect("UART: 02.06");
+    expect("IC: BM83_MSPK20");
+    expect("PROJECT: PBA");
+    assert(!strstr(output, "timeout") && !strstr(output, "unexpected length"));
+    command("BT VERSION IC");
+    reply(0x38, 0x1B,1,2,3,4,5,6,7,8,9,10,11,12,13, 14,15,16,17,18,19,20,21);
+    expect("IC: 1B0102030405060708090A0B0C0D");
+    assert(!strchr(output, 0x1B));
+    command("BT VERSION PROJECT");
+    reply(0x18, 'G','F','P');
+    expect("PROJECT: GFP");
+    command("BT VERSION FW");
+    reply(0x18, 'P','B','A');
+    assert(!strstr(output, "PBA"));
+    reply(0x18, 1, 1, 3);
+    expect("FW: 01.03");
 }
 
 static void failures(void)
@@ -183,6 +229,199 @@ static void failures(void)
 }
 
 static void unexpectedBoot(void *ctx, uint8_t *data) { assert(0); }
+
+static void checkLE(const uint8_t *bytes, size_t count)
+{
+    assert(lastSize == count + 5 && last[3] == 0x29);
+    assert(!memcmp(last + 4, bytes, count));
+}
+#define le(...) checkLE((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
+
+static void mbaReadyToStart(void)
+{
+    command("bt ble mba on");
+    le(0);
+    unsigned before = writes;
+    reply(0, 0x08, 0); // unrelated ACK
+    reply(0x32, 0, 0, 0); // old status before the ACK
+    assert(writes == before);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    le(4, 2); // non-connectable
+    reply(0, 0x29, 0);
+    le(6,0,13,9, 'B','L','E','_','B','M','8','3','S','D','K',0);
+    reply(0, 0x29, 0);
+    le(5,0, 2,1,0x1A, 20,0x16,0xDA,0xFE, 0x10,2,0,0,
+       0,0,0,0,0,0, 0,0,0,0,0,0, 0);
+    assert(writes == before + 3);
+}
+
+static void mbaActive(void)
+{
+    mbaReadyToStart();
+    reply(0, 0x29, 0);
+    le(1,1);
+    reply(0, 0x29, 0);
+    reply(0x32, 1, 0);
+    assert(!strstr(output, "MBA: ON"));
+    TimerCurrentMillis += 300;
+    CLIProcess();
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 1, 0);
+    expect("MBA: ON - Advertising");
+    assert(bt.bleState == BM83_BLE_MBA);
+}
+
+static void mbaClear(void)
+{
+    le(5,0, 2,1,0x1A);
+    reply(0, 0x29, 0);
+    le(4,0);
+    reply(0, 0x29, 0);
+    expect("MBA: OFF");
+    assert(bt.bleState == BM83_BLE_OFF);
+}
+
+static void mbaFinishStop(void)
+{
+    le(1,0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    TimerCurrentMillis += 300;
+    CLIProcess();
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+}
+
+static void mba(void)
+{
+    unsigned before = writes;
+    command("BT BLE MBA");
+    command("BT BLE MBA BAD");
+    command("BT BLE MBA ON EXTRA");
+    command("BT BLE MBA STAT");
+    expect("MBA: OFF");
+    assert(writes == before);
+    command("BT BLE STAT");
+    command("BT BLE MBA ON");
+    expect("MBA needs idle BLE");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    command("BT BLE MBA ON");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 3, 1);
+    expect("requires standby");
+    assert(writes == before + 2 && bt.bleState == 0);
+
+    TimerCurrentMillis = UINT32_MAX - 100;
+    mbaActive();
+    before = writes;
+    command("BT BLE ADVR");
+    command("BT BLE CONN");
+    expect("Stop MBA first");
+    reply(0x22, 4,0,0,3,0,3, 'e','3','9'); // no transparent UART bridge
+    assert(writes == before);
+    command("BT BLE STAT");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 1, 0);
+    expect("FEDA scan only");
+    command("BT BLE MBA OFF");
+    mbaFinishStop();
+    command("BT BLE CONN");
+    le(1,1);
+    reply(0x32, 1, 0);
+    command("BT BLE MBA ON");
+    expect("MBA needs idle BLE");
+    assert(bt.bleState == BM83_BLE_ADVERTISING);
+    command("BT BLE OFF");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+
+    // Ignition / MID cancellation while FEDA is in flight must not start radio.
+    mbaReadyToStart();
+    BM83SetBLEEnabled(&bt, 0);
+    reply(0, 0x29, 0);
+    mbaClear();
+    mbaActive();
+    BM83SetBLEEnabled(&bt, 0);
+    CLIProcess();
+    mbaFinishStop();
+
+    command("BT BLE MBA ON");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    reply(0, 0x29, 1);
+    expect("scan type rejected");
+    assert(bt.bleState == BM83_BLE_OFF);
+    mbaReadyToStart();
+    reply(0, 0x29, 3);
+    expect("FEDA rejected");
+    le(4,0);
+    reply(0, 0x29, 0);
+    assert(!bt.bleState);
+    mbaReadyToStart();
+    reply(0, 0x29, 0);
+    le(1,1);
+    reply(0, 0x29, 0);
+    reply(0x32, 1, 0x0C);
+    expect("control failed");
+    mbaFinishStop();
+    mbaReadyToStart();
+    TimerCurrentMillis += 1201;
+    CLIProcess();
+    expect("FEDA timeout");
+    le(0);
+    before = writes;
+    reply(0, 0x29, 0); // delayed SET_DATA ack cannot complete a restore
+    reply(0, 0x29, 0);
+    assert(writes == before && bt.bleState == BM83_BLE_MBA_STOP);
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+    command("BT BLE MBA ON");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    TimerCurrentMillis += 1200;
+    CLIProcess();
+    expect("scan type timeout");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    le(4,0);
+    reply(0, 0x29, 0);
+    assert(bt.bleState == BM83_BLE_OFF);
+    mbaActive();
+    command("BT BLE OFF");
+    le(1,0);
+    reply(0, 0x29, 1);
+    expect("restore unconfirmed");
+    before = writes;
+    command("BT BLE CONN");
+    assert(bt.bleState == BM83_BLE_MBA_FAULT && writes == before);
+    command("BT BLE MBA OFF");
+    mbaFinishStop();
+    before = writes;
+    reply(0x32, 0, 0, 0);
+    reply(0, 0x29, 0);
+    assert(!bt.bleState && writes == before);
+    mbaActive();
+    command("BT BLE MBA STAT");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    expect("expected advertising");
+    mbaFinishStop();
+    mbaActive();
+    reply(BM83_EVT_BTM_STATUS, BM83_DATA_BTM_STATUS_POWER_OFF);
+    before = writes;
+    TimerCurrentMillis += 5000;
+    CLIProcess();
+    reply(0x32, 0, 0, 0);
+    assert(!bt.bleState && writes == before);
+}
 
 static void status(void)
 {
@@ -285,7 +524,9 @@ int main(void)
     command("BT VERSION DSP EXTRA");
     expect("Command not found");
     versions();
+    versions206();
     failures();
+    mba();
     status();
     snapshots();
     bt.type = BT_BTM_TYPE_BC127;

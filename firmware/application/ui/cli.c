@@ -381,9 +381,18 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         };
         BM83SendCommand(cli.bt, command, sizeof(command));
     } else if (UtilsStricmp(msgBuf[1], "BLE") == 0) {
-        if (delimCount != 3 || msgBuf[2] == NULL) {
-            CLIWrite("BT BLE CONN/OFF/STAT/ADVR/ANCS/GATT\r\n");
+        if (delimCount == 4 && UtilsStricmp(msgBuf[2], "MBA") == 0) {
+            *cmdSuccess = CLIMBACommand(cli.bt, msgBuf[3]);
+        } else if (delimCount != 3 || msgBuf[2] == NULL) {
+            CLIWrite("BT BLE CONN/OFF/STAT/ADVR/ANCS/GATT or BT BLE MBA ON/OFF/STAT\r\n");
             *cmdSuccess = 0;
+        } else if (cli.bt->bleState >= BM83_BLE_MBA) {
+            if (UtilsStricmp(msgBuf[2], "STAT") == 0 || UtilsStricmp(msgBuf[2], "OFF") == 0) {
+                *cmdSuccess = CLIMBACommand(cli.bt, msgBuf[2]);
+            } else {
+                CLIWrite("Stop MBA first: BT BLE MBA OFF\r\n");
+                *cmdSuccess = CLI_ERROR_REPORTED;
+            }
         } else if (UtilsStricmp(msgBuf[2], "CONN") == 0) {
             BM83SetBLEEnabled(cli.bt, 1);
         } else if (UtilsStricmp(msgBuf[2], "OFF") == 0) {
@@ -568,6 +577,7 @@ void CLIEventPBAPContactReceived(void *ctx, uint8_t *data)
 void CLIProcess()
 {
     CLIDiagnosticsProcess(cli.bt);
+    CLIMBAProcess(cli.bt);
     while (cli.lastChar != cli.uart->rxQueue.writeCursor) {
         uint8_t nextChar = CharQueueGet(&cli.uart->rxQueue, cli.lastChar);
         if (cli.terminalReady == 2 && cli.promptVisible == 0) {
@@ -1176,6 +1186,7 @@ void CLIProcess()
                     CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
                     CLIWrite("    BT NAME <name> - Set the Bluetooth name, up to 23 chars. Display the name, when run without params\r\n");
                     CLIWrite("    BT BLE CONN/OFF/STAT - Start, stop or query BLE\r\n");
+                    CLIWrite("    BT BLE MBA ON/OFF/STAT - USB-only Microchip app scan test (no DFU)\r\n");
                     CLIWrite("    BT BLE ADVR/ANCS/GATT - BM83 diagnostics\r\n");
                     CLIWrite("    BT PLAY - Send the AVRCP Play Command\r\n");
                     CLIWrite("    BT PAUSE - Send the AVRCP Pause Command\r\n");
