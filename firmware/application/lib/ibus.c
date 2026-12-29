@@ -401,7 +401,7 @@ static void IBusHandleIKEMessage(IBus_t *ibus, uint8_t *pkt)
 {
     if (pkt[IBUS_PKT_CMD] == IBUS_CMD_MOD_STATUS_RESP) {
         IBusHandleModuleStatus(ibus, pkt[IBUS_PKT_SRC]);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_IGN_STATUS_RESP) {
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_IGN_STATUS_RESP && pkt[IBUS_PKT_LEN] >= 4) {
         uint8_t ignitionStatus = pkt[IBUS_PKT_DB1];
         if (ibus->ignitionStatus != IBUS_IGNITION_KL99) {
             // The order of the items below should not be changed,
@@ -424,7 +424,9 @@ static void IBusHandleIKEMessage(IBus_t *ibus, uint8_t *pkt)
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_RESP_VEHICLE_CONFIG) {
         ibus->vehicleType = IBusGetVehicleType(pkt);
         EventTriggerCallback(IBUS_EVENT_IKE_VEHICLE_CONFIG, pkt);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SPEED_RPM_UPDATE) {
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SPEED_RPM_UPDATE && pkt[IBUS_PKT_LEN] >= 4) {
+        // Available even on FM, independently of the active menu.
+        ibus->vehicleMoving = pkt[IBUS_PKT_DB1] != 0;
         EventTriggerCallback(IBUS_EVENT_IKE_SPEED_RPM_UPDATE, pkt);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_TEMP_UPDATE && pkt[IBUS_PKT_LEN] >= 5) {
         // Signed degrees Celsius. 0x7F introduces the extension byte.

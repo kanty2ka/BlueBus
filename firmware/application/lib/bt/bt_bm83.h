@@ -223,11 +223,11 @@ extern int8_t BTBM83MicGainTable[];
 #define BM83_BLE_ADVERTISING 2
 #define BM83_BLE_CONNECTED 3
 #define BM83_BLE_READY 4
-// USB-only discovery test, mutually exclusive with the transparent session.
+// USB-initiated MBA tests, mutually exclusive with the transparent session.
 #define BM83_BLE_MBA 5
 #define BM83_BLE_MBA_STOP 6
 #define BM83_BLE_MBA_FAULT 7
-#define BM83_BLE_BUILD "E39 CLI2"
+#define BM83_BLE_BUILD "E39 CLI3"
 
 #define BM83_CMD_MMI_ACTION_ACCEPT_CALL 0x04
 #define BM83_CMD_MMI_ACTION_END_CALL 0x06

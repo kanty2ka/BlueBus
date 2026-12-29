@@ -5,6 +5,7 @@
  *     Implement a CLI to pass commands to the device
  */
 #include "cli.h"
+#include "action_guard.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,7 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
     cli.lastRxTimestamp = 0;
     cli.lastLogTimestamp = 0;
     cli.promptVisible = 0;
+    cli.syncPending = 0;
     CLIDiagnosticsInit(bt);
     EventRegisterCallback(
         BT_EVENT_BTM_ADDRESS,
@@ -384,7 +386,7 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         if (delimCount == 4 && UtilsStricmp(msgBuf[2], "MBA") == 0) {
             *cmdSuccess = CLIMBACommand(cli.bt, msgBuf[3]);
         } else if (delimCount != 3 || msgBuf[2] == NULL) {
-            CLIWrite("BT BLE CONN/OFF/STAT/ADVR/ANCS/GATT or BT BLE MBA ON/OFF/STAT\r\n");
+            CLIWrite("BT BLE CONN/OFF/STAT/ADVR/ANCS/GATT or BT BLE MBA ON/CONNECT/OFF/STAT\r\n");
             *cmdSuccess = 0;
         } else if (cli.bt->bleState >= BM83_BLE_MBA) {
             if (UtilsStricmp(msgBuf[2], "STAT") == 0 || UtilsStricmp(msgBuf[2], "OFF") == 0) {
@@ -565,6 +567,55 @@ void CLIEventPBAPContactReceived(void *ctx, uint8_t *data)
     EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, 0);
 }
 
+// A USB request is independent of any question currently shown on the MID.
+// Only an explicit second USB command can release the phone mute.
+static const char *CLISyncBlocked(void)
+{
+    const char *reason = UIActionBlocked(cli.bt, cli.ibus);
+    if (reason != NULL) {
+        return reason;
+    }
+    // KL99 is internal playback with the key out.
+    if (cli.ibus->ignitionStatus != IBUS_IGNITION_KLR &&
+        cli.ibus->ignitionStatus != IBUS_IGNITION_KL15) {
+        return "Not ready";
+    }
+    return NULL;
+}
+
+static uint8_t CLICommandAudio(char **args, uint16_t count)
+{
+    uint8_t pending = cli.syncPending;
+    cli.syncPending = 0;
+    if (count < 2 || count > 3 || UtilsStricmp(args[1], "SYNC") ||
+        (count == 3 && UtilsStricmp(args[2], "OK") && UtilsStricmp(args[2], "CANCEL"))) {
+        CLIWrite("Usage: AUDIO SYNC [OK/CANCEL]\r\n");
+        return CLI_ERROR_REPORTED;
+    }
+    if (count == 3 && !UtilsStricmp(args[2], "CANCEL")) {
+        CLIWrite("Audio sync cancelled\r\n");
+        return 1;
+    }
+    const char *blocked = CLISyncBlocked();
+    if (blocked != NULL) {
+        CLIWrite("Audio sync blocked: %s\r\n", blocked);
+        return CLI_ERROR_REPORTED;
+    }
+    if (count == 2) {
+        CLIWrite("Lower volume. Confirm with AUDIO SYNC OK within 10s or AUDIO SYNC CANCEL\r\n");
+        cli.syncStarted = TimerGetMillis();
+        cli.syncPending = 1;
+        return CLI_REPLY_SENT;
+    }
+    if (!pending || TimerGetMillis() - cli.syncStarted >= UI_CONFIRM_TIMEOUT_MS) {
+        CLIWrite("No pending audio sync. Start with AUDIO SYNC\r\n");
+        return CLI_ERROR_REPORTED;
+    }
+    EventTriggerCallback(UI_EVENT_AUDIO_SYNC, NULL);
+    CLIWrite("Audio sync requested\r\n");
+    return 1;
+}
+
 /**
  * CLIProcess()
  *     Description:
@@ -578,6 +629,10 @@ void CLIProcess()
 {
     CLIDiagnosticsProcess(cli.bt);
     CLIMBAProcess(cli.bt);
+    if (cli.syncPending && (TimerGetMillis() - cli.syncStarted >= UI_CONFIRM_TIMEOUT_MS ||
+        CLISyncBlocked() != NULL)) {
+        cli.syncPending = 0;
+    }
     while (cli.lastChar != cli.uart->rxQueue.writeCursor) {
         uint8_t nextChar = CharQueueGet(&cli.uart->rxQueue, cli.lastChar);
         if (cli.terminalReady == 2 && cli.promptVisible == 0) {
@@ -599,6 +654,7 @@ void CLIProcess()
     }
     if (cli.terminalReady == 2 && SYS_DTR_STATUS == 1) {
         cli.terminalReady = 0;
+        cli.syncPending = 0;
     }
     // Check for the backspace character
     uint16_t backspaceLegnth = CharQueueSeek(&cli.uart->rxQueue, CLI_MSG_DELETE_CHAR);
@@ -643,6 +699,7 @@ void CLIProcess()
         }
         // Token counts passed to the command handlers are eight bits wide.
         if (delimCount > UINT8_MAX) {
+            cli.syncPending = 0;
             CLIWrite("Too many arguments\r\n# ");
             cli.promptVisible = 1;
             return;
@@ -662,7 +719,13 @@ void CLIProcess()
                 msgBuf[i++] = p;
                 p = strtok(0x00, " ");
             }
-            if (i == 0) {
+            uint8_t audioCommand = i > 0 && !UtilsStricmp(msgBuf[0], "AUDIO");
+            if (!audioCommand) {
+                cli.syncPending = 0;
+            }
+            if (audioCommand) {
+                cmdSuccess = CLICommandAudio(msgBuf, strlen(msg) + 1 == messageLength ? i : 0);
+            } else if (i == 0) {
                 cmdSuccess = 0;
             } else if (UtilsStricmp(msgBuf[0], "BOOTLOADER") == 0) {
                 CLIWrite("Rebooting into bootloader\r\n");
@@ -1186,7 +1249,8 @@ void CLIProcess()
                     CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
                     CLIWrite("    BT NAME <name> - Set the Bluetooth name, up to 23 chars. Display the name, when run without params\r\n");
                     CLIWrite("    BT BLE CONN/OFF/STAT - Start, stop or query BLE\r\n");
-                    CLIWrite("    BT BLE MBA ON/OFF/STAT - USB-only Microchip app scan test (no DFU)\r\n");
+                    CLIWrite("    BT BLE MBA ON/CONNECT/OFF/STAT - Microchip app test (USB only)\r\n");
+                    CLIWrite("        ON = scan only, CONNECT = allow BLE connection, OFF = restore\r\n");
                     CLIWrite("    BT BLE ADVR/ANCS/GATT - BM83 diagnostics\r\n");
                     CLIWrite("    BT PLAY - Send the AVRCP Play Command\r\n");
                     CLIWrite("    BT PAUSE - Send the AVRCP Pause Command\r\n");
@@ -1201,6 +1265,8 @@ void CLIProcess()
                 CLIWrite("    GET DAC - Get info from the PCM5122 DAC\r\n");
                 CLIWrite("    GET DSP - Show configured BMW DSP input\r\n");
                 CLIWrite("    GET AUDIO - Show audio, mute and radio diagnostics\r\n");
+                CLIWrite("    AUDIO SYNC - Request radio/DSP sync while parked (USB only)\r\n");
+                CLIWrite("    AUDIO SYNC OK / AUDIO SYNC CANCEL - Confirm within 10s or cancel\r\n");
                 CLIWrite("    GET KEY - Show last remote unlock and EWS observations\r\n");
                 CLIWrite("    GET ERR - Get the Error counter\r\n");
                 CLIWrite("    GET IBUS - Get debug info from the IBus\r\n");
@@ -1232,7 +1298,7 @@ void CLIProcess()
             }
             if (cmdSuccess == 0) {
                 CLIWrite("Command not found. Try HELP or ?\r\n# ");
-            } else if (cmdSuccess == CLI_ERROR_REPORTED) {
+            } else if (cmdSuccess == CLI_REPLY_SENT) {
                 CLIWrite(CLI_PROMPT);
             } else {
                 CLIWrite("OK\r\n# ");

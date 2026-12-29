@@ -94,8 +94,11 @@ int main(void)
     check(sample, sizeof(sample), "Hallo E39");
     status(3, 3);
     command("E39", "Hallo E39");
-    command("VERSION", "1.4.43 E39 CLI2");
+    command("VERSION", "1.4.43 E39 CLI3");
     command("BT BLE MBA ON", NULL);
+    command("BT BLE MBA CONNECT", NULL);
+    command("AUDIO SYNC", NULL);
+    command("AUDIO SYNC OK", NULL);
     command("BT VERSION", NULL);
     command("GET AUDIO", NULL);
     command("GET KEY", NULL);

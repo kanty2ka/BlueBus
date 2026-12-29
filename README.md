@@ -63,15 +63,18 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 
 ### E39 USB diagnostics
 
-The [CLI2 guide](docs/e39-cli.md) covers USB installation, querying the
+The [CLI3 guide](docs/e39-cli.md) covers USB installation, querying the
 BM83 with `BT VERSION`, checking Classic and BLE connections, and using
 `GET AUDIO`, `GET DSP` and `GET KEY` in a parked car. These commands
 read settings and status without changing the BM83 firmware.
 
-For a separate iPad discovery test, start with BLE off and use
-`BT BLE MBA ON` over USB. This requests non-connectable advertising
-with FEDA service data. End the test with `BT BLE MBA OFF` before using
-the normal BLE session. The test is off at boot and provides no OTA update.
+For Microchip Bluetooth Audio on the iPad, start with BLE off. Use
+`BT BLE MBA ON` over USB for discovery alone or `BT BLE MBA CONNECT`
+to allow a connection. Both tests temporarily advertise as **BlueBus**.
+`BT BLE MBA STAT` reports the link state. `BT BLE MBA OFF` ends the
+test and restores the bench module's `BLE_BM83SDK` advertising profile.
+The tests are off at boot. The PIC24 does not forward app commands or
+provide an OTA update.
 
 ### MID temperature display
 
@@ -96,9 +99,16 @@ blank, check a log with the engine running for the light module responses
 starting with `D0 23 3F A0`. Bytes 23 and 24 (counting from zero) carry
 the signal. Two zero bytes give no usable estimate.
 
-### MID audio recovery
+### Audio recovery via USB or MID
 
-Park the car and lower the volume first. Select BlueBus (CD changer), open
+If both FM and BlueBus fall silent, park and lower the volume. Before a
+source change, run `GET AUDIO` over USB. Request the same **Sync** action
+as on the MID with `AUDIO SYNC`, then confirm within 10 seconds with
+`AUDIO SYNC OK`. Use `AUDIO SYNC CANCEL` to cancel. Compare `GET AUDIO`
+before and after. The USB action works with FM selected and requires
+accessory or run ignition. It is unavailable over BLE.
+
+To use the MID instead, select BlueBus (CD changer), open
 **Settings** and choose a soft key while browsing the settings list.
 
 * **Sync** releases the BlueBus phone mute, announces the CD changer again

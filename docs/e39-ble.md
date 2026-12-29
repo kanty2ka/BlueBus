@@ -1,6 +1,6 @@
 # BlueBus im E39 – BLE-Test 1
 
-Die folgende Anleitung beschreibt die Datei BLE1. Die neuere [CLI2-Firmware mit USB-Diagnose](e39-cli.md) unterstützt dieselben BLE-Testanfragen. Bei `VERSION` lautet ihre Build-Kennung `E39 CLI2`. Beende vorher einen laufenden MBA-Scan mit `BT BLE MBA OFF`.
+Die folgende Anleitung beschreibt die Datei BLE1. Die neuere [CLI3-Firmware mit USB-Diagnose](e39-cli.md) unterstützt dieselben BLE-Testanfragen. Bei `VERSION` lautet ihre Build-Kennung `E39 CLI3`. Beende vorher einen laufenden MBA-Test mit `BT BLE MBA OFF`.
 
 Diese Testfirmware basiert auf **1.4.43** im Branch `e39-mid-dsp`. Sie nutzt den BM83 in BlueBus-Hardwareversion 2. Der erste Test funktioniert am Schreibtisch mit USB und nRF Connect. Für die MID-Taste und das Abschalten über die Zündung brauchst du später das Auto.
 

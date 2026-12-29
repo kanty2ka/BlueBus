@@ -37,7 +37,7 @@ static void HandlerIBusAudioSync(void *ctx, uint8_t *data)
     IBus_t *ibus = context->ibus;
     (void) data;
 
-    // The MID only requests this with the phone idle. Leave TEL_ON and the
+    // MID and USB only request this with the phone idle. Leave TEL_ON and the
     // sample-rate-controlled S/PDIF transmitter in their current states.
     PAM_SHDN = 0;
     UtilsSetPinMode(UTILS_PIN_TEL_MUTE, 0);

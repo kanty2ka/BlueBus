@@ -18,7 +18,8 @@ static BT_t bt;
 static IBus_t ibus;
 static char output[8192];
 static uint8_t last[64], settings[256];
-static unsigned eepromWrites, writes, acks, lastSize;
+static unsigned eepromWrites, writes, acks, lastSize, syncs;
+static unsigned stopAdvertising, disconnectBLE;
 
 uint8_t EEPROMReadByte(uint32_t addr) { assert(addr < sizeof(settings)); return settings[addr]; }
 void EEPROMWriteByte(uint32_t addr, uint8_t value) { assert(addr < sizeof(settings)); settings[addr] = value; eepromWrites++; }
@@ -48,6 +49,13 @@ void UARTSendData(UART_t *uart, uint8_t *frame, uint16_t length)
         if (frame[3] == BM83_CMD_EVENT_ACK) {
             acks++;
             return;
+        }
+        if (frame[3] == 0x29 && length == 7 && frame[4] == 1 && frame[5] == 0) {
+            stopAdvertising++;
+        }
+        if (frame[3] == 0x18) {
+            assert(length == 6 && frame[4] == 0x20);
+            disconnectBLE++;
         }
     }
     memcpy(last, frame, length);
@@ -110,7 +118,7 @@ static void versions(void)
 {
     command("vErSioN");
     expect("BlueBus Firmware: 1.4.43");
-    expect("Build: E39 CLI2");
+    expect("Build: E39 CLI3");
     assert(!writes);
     command("bt  VerSion");
     query(1, 8, 1);
@@ -237,9 +245,9 @@ static void checkLE(const uint8_t *bytes, size_t count)
 }
 #define le(...) checkLE((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
 
-static void mbaReadyToStart(void)
+static void mbaReadyToStart(int connect)
 {
-    command("bt ble mba on");
+    command(connect ? "bt ble mba connect" : "bt ble mba on");
     le(0);
     unsigned before = writes;
     reply(0, 0x08, 0); // unrelated ACK
@@ -247,9 +255,9 @@ static void mbaReadyToStart(void)
     assert(writes == before);
     reply(0, 0x29, 0);
     reply(0x32, 0, 0, 0);
-    le(4, 2); // non-connectable
+    le(4, connect ? 0 : 2);
     reply(0, 0x29, 0);
-    le(6,0,13,9, 'B','L','E','_','B','M','8','3','S','D','K',0);
+    le(6,0,8,9, 'B','l','u','e','B','u','s');
     reply(0, 0x29, 0);
     le(5,0, 2,1,0x1A, 20,0x16,0xDA,0xFE, 0x10,2,0,0,
        0,0,0,0,0,0, 0,0,0,0,0,0, 0);
@@ -258,7 +266,7 @@ static void mbaReadyToStart(void)
 
 static void mbaActive(void)
 {
-    mbaReadyToStart();
+    mbaReadyToStart(0);
     reply(0, 0x29, 0);
     le(1,1);
     reply(0, 0x29, 0);
@@ -273,14 +281,21 @@ static void mbaActive(void)
     assert(bt.bleState == BM83_BLE_MBA);
 }
 
-static void mbaClear(void)
+static void mbaRestoreName(void)
 {
-    le(5,0, 2,1,0x1A);
+    le(6,0,13,9, 'B','L','E','_','B','M','8','3','S','D','K',0);
     reply(0, 0x29, 0);
     le(4,0);
     reply(0, 0x29, 0);
     expect("MBA: OFF");
     assert(bt.bleState == BM83_BLE_OFF);
+}
+
+static void mbaClear(void)
+{
+    le(5,0, 2,1,0x1A);
+    reply(0, 0x29, 0);
+    mbaRestoreName();
 }
 
 static void mbaFinishStop(void)
@@ -342,7 +357,7 @@ static void mba(void)
     reply(0x32, 0, 0, 0);
 
     // Ignition / MID cancellation while FEDA is in flight must not start radio.
-    mbaReadyToStart();
+    mbaReadyToStart(0);
     BM83SetBLEEnabled(&bt, 0);
     reply(0, 0x29, 0);
     mbaClear();
@@ -357,20 +372,19 @@ static void mba(void)
     reply(0, 0x29, 1);
     expect("scan type rejected");
     assert(bt.bleState == BM83_BLE_OFF);
-    mbaReadyToStart();
+    mbaReadyToStart(0);
     reply(0, 0x29, 3);
     expect("FEDA rejected");
-    le(4,0);
-    reply(0, 0x29, 0);
+    mbaRestoreName();
     assert(!bt.bleState);
-    mbaReadyToStart();
+    mbaReadyToStart(0);
     reply(0, 0x29, 0);
     le(1,1);
     reply(0, 0x29, 0);
     reply(0x32, 1, 0x0C);
     expect("control failed");
     mbaFinishStop();
-    mbaReadyToStart();
+    mbaReadyToStart(0);
     TimerCurrentMillis += 1201;
     CLIProcess();
     expect("FEDA timeout");
@@ -421,6 +435,129 @@ static void mba(void)
     CLIProcess();
     reply(0x32, 0, 0, 0);
     assert(!bt.bleState && writes == before);
+}
+
+static void mbaSettle(void)
+{
+    TimerCurrentMillis += 300;
+    CLIProcess();
+    le(0);
+    reply(0, 0x29, 0);
+}
+
+static void mbaConnect(void)
+{
+    unsigned stops = stopAdvertising, drops = disconnectBLE;
+    mbaReadyToStart(1);
+    reply(0, 0x29, 0);
+    le(1,1);
+    reply(0, 0x29, 0);
+    reply(0x32, 1, 0);
+    mbaSettle();
+    reply(0x32, 0, 1, 0);
+    expect("CONNECT - Advertising (01), BlueBus");
+    unsigned before = writes;
+    command("BT BLE MBA ON");
+    expect("MBA needs idle BLE");
+    command("BT BLE CONN");
+    expect("Stop MBA first");
+    reply(0x32, 0, 3, 0);
+    expect("Connected (03), Transparent UART=inactive");
+    reply(0x32, 0, 3, 1);
+    expect("Transparent UART=active");
+    reply(0x22, 4,0,0,3,0,3, 'e','3','9');
+    reply(0x22, 0,0,0,6,0,6, 0xAA,0,2,13,0,0xF1); // Classic
+    reply(0x22, 4,1,0,6,0,6, 0xAA,0,2,13,0,0xF1); // fragmented
+    reply(0x22, 4,0,0,7,0,6, 0xAA,0,2,13,0,0xF1);
+    reply(0x22, 4,0,0,6,0,6, 0xAA,0,2,13,0,0xF0);
+    assert(!strstr(output, "Read Link Status"));
+    reply(0x22, 4,0,0,6,0,6, 0xAA,0,2,13,0,0xF1);
+    expect("Read Link Status received");
+    output[0] = 0;
+    reply(0x22, 4,0,0,6,0,6, 0xAA,0,2,13,0,0xF1);
+    assert(!*output && writes == before);
+    command("BT BLE MBA STAT");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 3, 3);
+    expect("services=03 link query=seen");
+
+    // Disconnect, one restart, fast reconnect before the first status query.
+    before = writes;
+    reply(0x32, 0, 0, 0);
+    le(1,1);
+    reply(0x32, 0, 0, 0);
+    assert(writes == before + 1);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 3, 1);
+    mbaSettle();
+    reply(0x32, 0, 3, 1);
+    expect("services=01 link query=none");
+    command("BT BLE MBA OFF");
+    assert(stopAdvertising == stops + 1 && disconnectBLE == drops + 1);
+    reply(0, 0x29, 0);
+    reply(0, 0x18, 0);
+    mbaSettle();
+    reply(0x32, 0, 3, 0); // Still disconnecting. No changes until standby.
+    le(0);
+    mbaSettle();
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+    before = writes;
+    reply(0x32, 0, 0, 0);
+    assert(writes == before);
+
+    // MID / ignition OFF during an in-flight status query must win.
+    mbaReadyToStart(1);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    mbaSettle();
+    reply(0x32, 0, 3, 1);
+    command("BT BLE STAT");
+    BM83SetBLEEnabled(&bt, 0);
+    reply(0, 0x29, 0);
+    assert(stopAdvertising == stops + 2 && disconnectBLE == drops + 2);
+    reply(0x32, 0, 0, 0);
+    reply(0, 0x29, 1); // advertising already off while connected
+    reply(0, 0x18, 0);
+    mbaSettle();
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+
+    // A link that refuses to close must not be reported as restored.
+    mbaReadyToStart(1);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    mbaSettle();
+    reply(0x32, 0, 3, 1);
+    command("BT BLE MBA OFF");
+    reply(0, 0x29, 0);
+    reply(0, 0x18, 1);
+    for (unsigned i = 0; i < 3; i++) {
+        mbaSettle();
+        reply(0x32, 0, 3, 1);
+        le(0);
+    }
+    expect("restore unconfirmed");
+    assert(bt.bleState == BM83_BLE_MBA_FAULT);
+    command("BT BLE MBA OFF");
+    reply(0, 0x29, 0);
+    mbaSettle();
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+
+    // Lost scan-response ACK: resynchronize before restoring the name.
+    command("BT BLE MBA CONNECT");
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    reply(0, 0x29, 0);
+    TimerCurrentMillis += 1200;
+    CLIProcess();
+    expect("scan response timeout");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    mbaRestoreName();
 }
 
 static void status(void)
@@ -503,6 +640,96 @@ static void snapshots(void)
     assert(writes == before && ibus.txBufferReadIdx == ibus.txBufferWriteIdx);
 }
 
+static void countSync(void *ctx, uint8_t *data)
+{
+    assert(!data);
+    syncs++;
+}
+
+static void audioSync(void)
+{
+    assert(!syncs);
+    unsigned before = writes;
+    EventRegisterCallback(UI_EVENT_AUDIO_SYNC, &countSync, NULL);
+    command("AUDIO SYNC");
+    expect("Not ready");
+    ibus.ignitionStatus = IBUS_IGNITION_KL99;
+    command("AUDIO SYNC");
+    expect("Not ready");
+    ibus.ignitionStatus = IBUS_IGNITION_OFF;
+    bus(0x80,4,0xBF,0x11,7); // cranking
+    command("AUDIO SYNC");
+    expect("Not ready");
+    bus(0x80,4,0xBF,0x11,3);
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO");
+    expect("Usage:");
+    command("AUDIO SYNC");
+    expect("within 10s");
+    command("AUDIO SYNC OK EXTRA");
+    expect("Usage:");
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO SYNC");
+    command("AUDIO SYNC CANCEL");
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO SYNC");
+    bus(0x80,5,0xBF,0x18,2,3);
+    bus(0x80,3,0xBF,0x18); // truncated speed
+    command("AUDIO SYNC OK");
+    expect("Stop car first");
+    bus(0x80,5,0xBF,0x18,0,3);
+    command("AUDIO SYNC");
+    bt.callStatus = BT_CALL_INCOMING;
+    CLIProcess();
+    bt.callStatus = BT_CALL_INACTIVE;
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO SYNC");
+    bt.scoStatus = BT_CALL_SCO_OPEN;
+    command("AUDIO SYNC OK");
+    expect("Phone busy");
+    bt.scoStatus = BT_CALL_SCO_CLOSE;
+    bt.vrStatus = BT_VOICE_RECOG_ON;
+    command("AUDIO SYNC");
+    expect("Phone busy");
+    bt.vrStatus = BT_VOICE_RECOG_OFF;
+    command("AUDIO SYNC");
+    bus(0x80,4,0xBF,0x11,0);
+    CLIProcess();
+    bus(0x80,4,0xBF,0x11,1);
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO SYNC");
+    command("GET AUDIO");
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    command("AUDIO SYNC");
+    const char malformed[] = "AUDIO SYNC OK\0 EXTRA";
+    for (size_t i = 0; i < sizeof(malformed) - 1; i++) {
+        CharQueueAdd(&usb.rxQueue, malformed[i]);
+    }
+    command("");
+    expect("Usage:");
+    TimerCurrentMillis = UINT32_MAX - 100;
+    command("AUDIO SYNC");
+    TimerCurrentMillis += 10000;
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    assert(!syncs);
+    TimerCurrentMillis = UINT32_MAX - 100;
+    command("audio  sync");
+    expect("AUDIO SYNC OK");
+    TimerCurrentMillis += 9999;
+    command("Audio Sync ok");
+    expect("Audio sync requested");
+    command("AUDIO SYNC OK");
+    expect("No pending");
+    assert(syncs == 1 && writes == before);
+}
+
 int main(void)
 {
     BOARD_VERSION_STATUS = BOARD_VERSION_TWO;
@@ -513,6 +740,8 @@ int main(void)
     settings[CONFIG_FIRMWARE_VERSION_PATCH_ADDRESS] = 43;
     CLIInit(&usb, &bt, &ibus);
     command("HELP");
+    expect("AUDIO SYNC OK");
+    expect("BT BLE MBA ON/CONNECT/OFF/STAT");
     expect("BT VERSION");
     expect("GET KEY");
     command("GET");
@@ -527,8 +756,10 @@ int main(void)
     versions206();
     failures();
     mba();
+    mbaConnect();
     status();
     snapshots();
+    audioSync();
     bt.type = BT_BTM_TYPE_BC127;
     command("BT VERSION");
     assert(lastSize == 8 && !memcmp(last, "VERSION", 7) && last[7] == BC127_MSG_END_CHAR);

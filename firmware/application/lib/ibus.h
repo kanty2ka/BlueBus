@@ -769,6 +769,7 @@ typedef struct IBus_t {
     uint8_t gearPosition: 4;
     uint8_t gtVersion;
     uint8_t ignitionStatus: 4;
+    uint8_t vehicleMoving: 1;
     uint8_t lmDimmerVoltage;
     uint8_t lmLoadFrontVoltage;
     uint8_t lmLoadRearVoltage;

@@ -1,17 +1,17 @@
-# BlueBus im E39 – USB-Diagnose mit CLI2
+# BlueBus im E39 – USB-Diagnose mit CLI3
 
-**1.4.43 E39 CLI2** korrigiert die Versionsanzeige bei BM83-Modulen mit UART 2.06 und ergänzt einen freiwilligen Test für die Gerätesuche der iPad-App Microchip Bluetooth Audio (MBA). Das Update betrifft die BlueBus-Anwendung auf dem PIC24. Die BM83-Firmware, die gespeicherte Modulkonfiguration und der USB-Bootloader bleiben unverändert.
+**1.4.43 E39 CLI3** bringt die MID-Funktion **Sync** in die USB-Konsole und ergänzt einen Verbindungstest für Microchip Bluetooth Audio (MBA). Das Update betrifft die BlueBus-Anwendung auf dem PIC24. Die BM83-Firmware, die gespeicherte Modulkonfiguration und der USB-Bootloader bleiben unverändert.
 
-Im normalen BLE-Modus bleiben die vier [Testanfragen](e39-ble.md) verfügbar. Über BLE meldet `VERSION` jetzt `1.4.43 E39 CLI2`. Den MBA-Test startest du ausschließlich in PuTTY über USB.
+Der MBA-Test ist beim Start aus. Im normalen BLE-Modus bleiben die vier [Testanfragen](e39-ble.md) verfügbar. Über BLE meldet `VERSION` jetzt `1.4.43 E39 CLI3`. Der MBA-Test und `AUDIO SYNC` lassen sich per USB starten. Die MID-Taste **Sync** funktioniert weiterhin.
 
 ## Installation über USB
 
-1. Notiere deine Einstellungen und halte die [bisherige CLI1-Datei](../releases/firmware/bluebus_1_4_43_e39_cli1.hex) für eine Rückkehr bereit. Lade [bluebus_1_4_43_e39_cli2.hex](../releases/firmware/bluebus_1_4_43_e39_cli2.hex) mit **Download raw file** herunter.
-2. Schließe PuTTY. Öffne am PC in Chrome oder Edge das [BlueBus Firmware Tool](https://www.bluebus.dev/firmware). Wähle **Connect Device → Local File**, prüfe den Dateinamen mit `_cli2.hex` und starte **Flash Firmware**. Halte USB und Stromversorgung bis zum Abschluss verbunden. Die HEX-Datei ist ausschließlich für dieses USB-Verfahren bestimmt.
-3. Trenne die Verbindung im Firmware Tool. Öffne PuTTY und sende `VERSION`. Prüfe beide Angaben, `BlueBus Firmware: 1.4.43` und `Build: E39 CLI2`.
+1. Notiere deine Einstellungen und halte die [bisherige CLI2-Datei](../releases/firmware/bluebus_1_4_43_e39_cli2.hex) für eine Rückkehr bereit. Lade [bluebus_1_4_43_e39_cli3.hex](../releases/firmware/bluebus_1_4_43_e39_cli3.hex) mit **Download raw file** herunter.
+2. Schließe PuTTY. Öffne am PC in Chrome oder Edge das [BlueBus Firmware Tool](https://www.bluebus.dev/firmware). Wähle **Connect Device → Local File**, prüfe den Dateinamen mit `_cli3.hex` und starte **Flash Firmware**. Halte USB und Stromversorgung bis zum Abschluss verbunden. Die HEX-Datei ist ausschließlich für dieses USB-Verfahren bestimmt.
+3. Trenne die Verbindung im Firmware Tool. Öffne PuTTY und sende `VERSION`. Prüfe beide Angaben, `BlueBus Firmware: 1.4.43` und `Build: E39 CLI3`. Unter `HELP` findest du `AUDIO SYNC` und bei Hardwareversion 2 auch `BT BLE MBA ON/CONNECT/OFF/STAT`.
 
-SHA-256 der CLI2-Datei
-`318117326cf02129aab740dc1a986219b254199f0780f82868ae759805c001db`
+SHA-256 der CLI3-Datei
+`c6d9ae9e60e42ae1efc548d2e2d1ae6e50361d26ee286b1bc6f88b6a49ac133f`
 
 ## Am Schreibtisch
 
@@ -42,25 +42,35 @@ Bei den BM83-Abfragen bestätigt `OK` die Annahme durch die Konsole. Die Daten f
 
 ### Versionsanzeige mit UART 2.06
 
-Bei MSPK2 1.3 kann die IC-Antwort 22 Datenbytes enthalten. CLI2 zeigt die lesbare Kennung `BM83_MSPK20` und dahinter die übrigen acht Bytes als `raw`. Eine Zuordnung der zusätzlichen Bytes zu ROM- oder DSP-Feldern ist für dieses Format ungesichert. Das dokumentierte Format mit 21 Datenbytes funktioniert weiterhin.
+Bei MSPK2 1.3 kann die IC-Antwort 22 Datenbytes enthalten. Seit CLI2 zeigt die Konsole die lesbare Kennung `BM83_MSPK20` und dahinter die übrigen acht Bytes als `raw`. Eine Zuordnung der zusätzlichen Bytes zu ROM- oder DSP-Feldern ist für dieses Format ungesichert. Das dokumentierte Format mit 21 Datenbytes funktioniert weiterhin.
 
-Als Projektkennung akzeptiert CLI2 bei laufender Projektabfrage auch drei Buchstaben ohne vorangestelltes Typbyte. `PBA` steht beim Build `01.03.0008` für die PBAP-Variante mit Telefonbuchzugriff. `BT VERSION DSP` bezieht sich dabei auf den Audioprozessor im BM83. Die Einstellung für den BMW-Verstärker liefert `GET DSP`.
+Als Projektkennung akzeptiert die Konsole bei laufender Projektabfrage auch drei Buchstaben ohne vorangestelltes Typbyte. `PBA` steht beim Build `01.03.0008` für die PBAP-Variante mit Telefonbuchzugriff. `BT VERSION DSP` bezieht sich dabei auf den Audioprozessor im BM83. Die Einstellung für den BMW-Verstärker liefert `GET DSP`.
 
 ### Optionaler MBA-Test mit dem iPad
 
-**Ziel ist ein Eintrag in der Geräteliste.** Der Test fordert einen BLE-Modus an, in dem das Modul auf Scans antwortet und keine Verbindung annimmt. Die regulären BLE-Anfragen pausieren. Es gibt keine Freigabe für Firmwareupdates, DSP-Einstellungen oder das Weiterleiten von App-Befehlen.
+**Nur am Prüfstand verbinden und beobachten.** Starte in der App kein Update, ändere keine Einstellungen und öffne keinen OTA- oder DFU-Vorgang. Der PIC24 erkennt beim Test eine bestimmte Statusanfrage, führt über BLE aber keine App-Befehle aus. Eine Verbindung kann daher bestehen, während die App noch auf Daten wartet. Die vom BM83 selbst angebotenen Dienste liegen außerhalb dieser Prüfung.
 
-1. Trenne nRF Connect und andere BLE-Clients. Sende `BT BLE OFF`, warte eine Sekunde und prüfe mit `BT BLE STAT`, ob `Standby (00)` erscheint. Direkt nach einem Neustart ist der MBA-Test aus.
-2. Sende `BT BLE MBA ON`. Warte nach `OK` auf **`BM83 MBA: ON - Advertising (01), FEDA scan only`**. Das bedeutet, dass der BM83 die Befehle angenommen hat und den Werbebetrieb meldet. `BT BLE MBA STAT` fragt den Zustand erneut ab.
-3. Öffne Microchip Bluetooth Audio auf dem iPad, erlaube der App Bluetooth und aktualisiere die Suche. Achte auf `BLE_BM83SDK`. Die Anzeige in der Liste genügt. Starte kein Update.
-4. Falls der Eintrag fehlt, prüfe parallel im Android-Scanner von nRF Connect bei **RAW** den Abschnitt mit `14 16 DA FE 10`. Du kannst dazu ohne Verbindung scannen. Fehlt der Abschnitt, protokolliere beim nächsten Versuch mit `SET LOG BT ON` die Antworten auf `BT BLE MBA ON`. Schalte das Protokoll anschließend wieder aus, sofern es zuvor aus war. Teile keine Geräteadressen oder Telefondaten.
-5. Sende `BT BLE MBA OFF` und warte auf **`BM83 MBA: OFF`**. Der Test endet auch über `BT BLE OFF`, die Stoppfunktion am MID oder eine empfangene Meldung „Zündung aus“. BLE bleibt danach aus. Für das normale `e39` → `Hallo E39` starte es mit `BT BLE CONN` erneut und aktiviere die TX-Benachrichtigungen in nRF Connect.
+1. Trenne nRF Connect und andere BLE-Clients. Sende `BT BLE OFF`, warte eine Sekunde und prüfe mit `BT BLE STAT`, ob `Standby (00)` erscheint.
+2. Sende für den **Verbindungstest direkt** `BT BLE MBA CONNECT`. Warte nach `OK` auf `BM83 MBA: CONNECT - Advertising (01), BlueBus` oder schon auf `Connected (03)`. Für die reine Gerätesuche kannst du stattdessen `BT BLE MBA ON` verwenden. Bei `FEDA scan only` nimmt das Modul keine Verbindung an. Beende einen laufenden Test vor dem Wechsel mit `BT BLE MBA OFF` und warte auf `BM83 MBA: OFF`.
+3. Öffne Microchip Bluetooth Audio auf dem iPad, aktualisiere die Suche und tippe im Verbindungstest auf **BlueBus**. Beide Testmodi senden diesen Namen in der Scan-Antwort. Falls die App noch den alten Namen zeigt, prüfe die aktuellen Werbedaten mit einem zweiten Gerät in nRF Connect unter **RAW**. Die Kennung beginnt mit `14 16 DA FE 10`, der Namenseintrag mit `08 09 42 6C 75 65 42 75 73`.
+4. Beobachte PuTTY und sende `BT BLE MBA STAT`. Die Meldungen sind auch ohne Debug-Protokoll lesbar.
+5. Beende den Test mit `BT BLE MBA OFF`. Warte auf **`BM83 MBA: OFF`**. Danach ist BLE aus. Für den normalen Test `e39` → `Hallo E39` starte `BT BLE CONN` und aktiviere die TX-Benachrichtigungen in nRF Connect.
 
-Bei `rejected` oder `timeout` gibt die Konsole den betroffenen Schritt aus. Bei `restore unconfirmed` bleibt der normale BLE-Start gesperrt. Wiederhole `BT BLE MBA OFF`. Falls die Meldung bleibt, trenne am Prüfstand nach Abschluss aller USB-Vorgänge sämtliche Stromquellen kurz und starte neu.
+| PuTTY-Meldung | Bedeutung |
+|---|---|
+| `Advertising (01)` | Das Modul meldet aktiven Werbebetrieb. |
+| `Connected (03)` | Eine BLE-Verbindung besteht. |
+| `Transparent UART=active` | Der BM83 meldet den seriellen BLE-Dienst als aktiv. |
+| `Read Link Status received` oder `link query=seen` | Der PIC24 hat die zur iOS-Beispiel-App passende Statusanfrage empfangen. Eine andere App-Version kann andere Anfragen senden. |
+| `Disconnected - restarting advertising` | Der Client hat die Verbindung verloren oder getrennt. Das Modul wird im Verbindungstest erneut sichtbar. |
 
-Der Test überträgt Servicedaten mit der Kennung `FEDA` und Kategorie 1. Die Felder für die Classic-Adresse, Lautsprechergruppe und Steuerfunktionen bleiben null. Für die Rückkehr verwendet CLI2 das bekannte E39-Profil mit Flags `1A` und dem Namen `BLE_BM83SDK` in der Scan-Antwort. Abweichende eigene Werbedaten kann CLI2 nicht auslesen und rekonstruieren. Die App-Erkennung und das Verhalten des realen BM83 müssen noch am Gerät überprüft werden.
+Auch `BT BLE OFF`, die Stoppfunktion am MID oder eine empfangene Meldung „Zündung aus“ beenden den Test. Im Verbindungsmodus fordert CLI3 eine Trennung ausschließlich für BLE an. Die Firmware prüft den Standby-Zustand und stellt das bekannte Profil mit Flags `1A`, dem Namen `BLE_BM83SDK` und dem normalen Werbetyp wieder her. Eigene abweichende Werbedaten kann sie nicht auslesen und rekonstruieren. Der Name für Bluetooth Classic bleibt unverändert.
 
-Grundlage sind [Microchips PIC32-Beispiel für MSPK2 1.3](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083_Turnkey_1.2.0.zip) mit `BLE_SetAdvData` und der [iOS-Quellcode der MBA-App 1.6.4](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083-Turnkey-Software-and-Tools-v1.3.1.zip) mit `CBController.m` und `BLEAdapter.swift`. Der Test verändert die BLE-Werbedaten. Die separate Frage nach der leeren Android-GATT-Liste bleibt offen.
+Bei `rejected` oder `timeout` gibt die Konsole den betroffenen Schritt aus. Bei `restore unconfirmed` bleibt der normale BLE-Start gesperrt. Trenne die App und wiederhole `BT BLE MBA OFF`. Falls die Meldung bleibt, trenne am Prüfstand nach Abschluss aller USB-Vorgänge sämtliche Stromquellen kurz und starte neu.
+
+Der Test verwendet Servicedaten mit der Kennung `FEDA` und Kategorie 1. Die Felder für die Classic-Adresse, Lautsprechergruppe und Steuerfunktionen bleiben null. CLI2 wurde mit dem Namen `BLE_BM83SDK` auf dem iPad gefunden. Die Verbindung mit CLI3 ist noch am Gerät zu prüfen. Die Frage nach der leeren Android-GATT-Liste bleibt offen.
+
+Grundlage sind [Microchips PIC32-Beispiel für MSPK2 1.3](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083_Turnkey_1.2.0.zip) mit `BLE_SetAdvData` und der [iOS-Quellcode der MBA-App 1.6.4](https://ww1.microchip.com/downloads/aemDocuments/documents/WSG/ProductDocuments/SoftwareLibraries/Firmware/IS2083-Turnkey-Software-and-Tools-v1.3.1.zip) mit `CBController.m`, `BLEAdapter.swift` und `MyPeripheral.m` (Methode `sendReadLinkStatus`).
 
 ## Im stehenden E39
 
@@ -72,6 +82,21 @@ Sende **vor dem ersten Quellenwechsel oder Neustart** in PuTTY `GET AUDIO` und d
 * `Call` und `SCO` zeigen Gesprächsstatus und Sprachkanal. Bei `Call=idle`, `SCO=closed` und gleichzeitig `TEL_MUTE=1` ist der Stumm-Ausgang besonders interessant.
 * `TEL_ON`, `TEL_MUTE`, `TEL_AMP` und bei Hardwareversion 2 `S/PDIF` geben die Ausgangszustände des PIC24 wieder. Die tatsächliche Spannung am Telefonadapter und der Ton am Verstärker lassen sich daraus allein nicht bestimmen.
 * `BM83 last codec` ist die letzte Meldung zur Abtastrate und zum Modus. Sie kann von einer früheren Wiedergabe stammen. `no report` bedeutet, dass seit dem Start noch keine solche Meldung vorliegt.
+
+### Audio mit PuTTY neu synchronisieren
+
+**Stelle das Auto sicher ab und drehe die Lautstärke herunter.** Der Ton kann sofort zurückkehren. Lass die betroffene Quelle gewählt, auch bei FM. Das USB-Kabel am Schreibtisch genügt für den MBA-Test. Für die Audiofunktion braucht der BlueBus den Fahrzeugbus und eine gemeldete Radio- oder Zündstellung (KLR oder KL15).
+
+1. Sichere die Ausgabe von `GET AUDIO` und `BT STATUS` wie oben beschrieben.
+2. Sende `AUDIO SYNC`. Die Rückfrage allein ändert noch nichts.
+3. Sende innerhalb von **zehn Sekunden** in derselben Konsole `AUDIO SYNC OK`. Zum Abbrechen dient `AUDIO SYNC CANCEL`. Ein anderer Befehl dazwischen verwirft die Anfrage ebenfalls.
+4. Warte auf `Audio sync requested`, prüfe den Ton und sende erneut `GET AUDIO`. Vergleiche insbesondere `TEL_MUTE` und `TEL_AMP`. Prüfe danach die andere Quelle.
+
+Bei `Phone busy` ist ein Anruf, ein Sprachkanal oder die Sprachsteuerung aktiv. Bei `Stop car first` hat das Kombiinstrument zuletzt Bewegung gemeldet. `Not ready` erscheint beispielsweise bei ausgeschalteter Zündung oder während des Anlassens. Die Prüfungen basieren auf dem zuletzt empfangenen Status und ersetzen das sichere Abstellen des Fahrzeugs nicht. Bei `No pending audio sync` ist eine neue Anfrage erforderlich. Die Freigabe am MID und die in PuTTY gelten jeweils nur für die dort gestellte Frage.
+
+**Sync** löst die vom BlueBus angeforderte Telefonstummschaltung, meldet den CD-Wechsler erneut an und fragt Radio und DSP ab. Nur bei laufender CD-Wechsler-Wiedergabe und erkanntem DSP setzt die Firmware den konfigurierten digitalen oder analogen Eingang erneut. Bei `Default` wählt das Radio. Radio und Verstärker bleiben eingeschaltet. Die Meldung bestätigt den Auftrag und erlaubt keine Aussage darüber, ob Ton am Lautsprecher ankommt.
+
+Am MID erreichst du dieselbe Funktion über **BlueBus → Settings → Sync → OK**. Die Taste ist beim Blättern durch die Einstellungen sichtbar. Beende vorher die Bearbeitung eines Werts.
 
 ### Schlüssel vergleichen
 
@@ -85,10 +110,10 @@ Die Konsole verwendet nur bereits empfangene I-Bus-Meldungen. Die beiden Beobach
 
 ## Tests und Build
 
-Die Tests unter Linux verwenden GCC mit AddressSanitizer und UndefinedBehaviorSanitizer sowie simulierte UART- und I-Bus-Nachrichten. Für den Firmware-Build werden Microchip XC16 2.10 und PIC24F-GA-GB_DFP 1.9.336 benötigt. Setze `XC16_DFP` auf das Unterverzeichnis `xc16` des Pakets. Führe die Befehle im Stammverzeichnis des CLI2-Commits aus.
+Die Tests unter Linux verwenden GCC mit AddressSanitizer und UndefinedBehaviorSanitizer sowie simulierte UART- und I-Bus-Nachrichten. Für den Firmware-Build werden Microchip XC16 2.10 und PIC24F-GA-GB_DFP 1.9.336 benötigt. Setze `XC16_DFP` auf das Unterverzeichnis `xc16` des Pakets. Führe die Befehle im Stammverzeichnis des CLI3-Commits aus.
 
 ```sh
 bash tests/cli/run.sh
 bash utility/build_application.sh
-cmp firmware/application/build/xc16/bluebus.hex releases/firmware/bluebus_1_4_43_e39_cli2.hex
+cmp firmware/application/build/xc16/bluebus.hex releases/firmware/bluebus_1_4_43_e39_cli3.hex
 ```

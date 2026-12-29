@@ -19,7 +19,8 @@
 #define CLI_PROMPT "# "
 #define CLI_PROMPT_LENGTH 2
 #define CLI_PROMPT_TIMEOUT 250
-#define CLI_ERROR_REPORTED 2
+#define CLI_REPLY_SENT 2
+#define CLI_ERROR_REPORTED CLI_REPLY_SENT
 /**
  * CLI_t
  *     Description:
@@ -42,6 +43,8 @@ typedef struct CLI_t {
     uint32_t lastLogTimestamp;
     uint8_t terminalReady;
     uint8_t promptVisible;
+    uint8_t syncPending;
+    uint32_t syncStarted;
 } CLI_t;
 void CLIInit(UART_t *, BT_t *, IBus_t *);
 void CLIDiagnosticsInit(BT_t *);

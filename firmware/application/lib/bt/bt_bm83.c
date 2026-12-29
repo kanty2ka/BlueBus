@@ -1699,6 +1699,7 @@ void BM83Process(BT_t *bt)
                 event == BM83_EVT_REPORT_IC_VERSION_INFO ||
                 event == BM83_EVT_READ_LINK_STATUS_REPLY ||
                 event == BM83_EVT_LE_SIGNALING_EVENT ||
+                (event == BM83_EVT_REPORT_SPP_IAP_DATA && bt->bleState == BM83_BLE_MBA) ||
                 event == BM83_EVT_COMMAND_ACK
             ) {
                 EventTriggerCallback(BT_EVENT_BM83_REPLY, rawFrame);

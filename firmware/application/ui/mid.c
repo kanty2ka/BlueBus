@@ -5,6 +5,7 @@
  *     Implement the MID UI Mode handler
  */
 #include "mid.h"
+#include "action_guard.h"
 #include <stdio.h>
 #include <string.h>
 #include "menu/menu_singleline.h"
@@ -309,21 +310,7 @@ static void MIDMenuSettings(MIDContext_t *context)
 
 static const char *MIDActionBlocked(MIDContext_t *context)
 {
-    if (context->bt->callStatus != BT_CALL_INACTIVE ||
-        context->bt->scoStatus == BT_CALL_SCO_OPEN ||
-        context->bt->vrStatus == BT_VOICE_RECOG_ON
-    ) {
-        return "Phone busy";
-    }
-    if (context->menuContext.vehicleSpeed != 0) {
-        return "Stop car first";
-    }
-    if (context->ibus->ignitionStatus == IBUS_IGNITION_OFF ||
-        context->ibus->ignitionStatus == IBUS_IGNITION_KL50
-    ) {
-        return "Not ready";
-    }
-    return NULL;
+    return UIActionBlocked(context->bt, context->ibus);
 }
 
 static void MIDAskAction(MIDContext_t *context, uint8_t button)
@@ -354,7 +341,7 @@ static void MIDAskAction(MIDContext_t *context, uint8_t button)
 static void MIDFinishAction(MIDContext_t *context, uint8_t confirmed)
 {
     const char *blocked = MIDActionBlocked(context);
-    if (blocked != NULL || TimerGetMillis() - context->actionStarted >= MID_CONFIRM_TIMEOUT_MS) {
+    if (blocked != NULL || TimerGetMillis() - context->actionStarted >= UI_CONFIRM_TIMEOUT_MS) {
         confirmed = 0;
     }
     if (confirmed && context->mode == MID_MODE_CONFIRM_REBOOT) {
@@ -792,7 +779,7 @@ void MIDTimerMenuWrite(void *ctx)
         case MID_MODE_CONFIRM_REBOOT:
         case MID_MODE_CONFIRM_BLE_ON:
         case MID_MODE_CONFIRM_BLE_OFF:
-            if (TimerGetMillis() - context->actionStarted >= MID_CONFIRM_TIMEOUT_MS ||
+            if (TimerGetMillis() - context->actionStarted >= UI_CONFIRM_TIMEOUT_MS ||
                 MIDActionBlocked(context) != NULL
             ) {
                 MIDFinishAction(context, 0);
