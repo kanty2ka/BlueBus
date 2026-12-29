@@ -13,6 +13,15 @@
 #include "event.h"
 #include "timer.h"
 
+// Keep diagnostics out of the interactive display. A NULL sink restores
+// the normal serial log, including the user's existing debug selections.
+static void (*menuSink)(const char *);
+
+void LogSetMenuSink(void (*sink)(const char *))
+{
+    menuSink = sink;
+}
+
 /**
  * LogCheckChunk()
  *     Description:
@@ -52,6 +61,10 @@ void LogMessage(const char *type, const char *data)
         char output[LOG_MESSAGE_SIZE] = {0};
         long long unsigned int ts = (long long unsigned int) TimerGetMillis();
         snprintf(output, LOG_MESSAGE_SIZE - 1 , "[%llu] %s: %s\r\n", ts, type, data);
+        if (menuSink) {
+            menuSink(output);
+            return;
+        }
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, 0);
         UARTSendString(debugger, output);
         EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, 0);
@@ -77,6 +90,10 @@ void LogRaw(const char *format, ...)
         va_start(args, format);
         vsnprintf(buffer, LOG_MESSAGE_SIZE - 1, format, args);
         va_end(args);
+        if (menuSink) {
+            menuSink(buffer);
+            return;
+        }
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, 0);
         UARTSendString(debugger, buffer);
         EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, 0);
@@ -96,6 +113,9 @@ void LogRaw(const char *format, ...)
  */
 void LogDebug(uint8_t source, const char *format, ...)
 {
+    if (menuSink) {
+        return;
+    }
     unsigned char canLog = ConfigGetLog(source);
     if (canLog != 0) {
         char buffer[LOG_MESSAGE_SIZE] = {0};
@@ -129,6 +149,9 @@ void LogDebugByteArray(
     const char *format,
     ...
 ) {
+    if (menuSink) {
+        return;
+    }
     UART_t *debugger = UARTGetModuleHandler(SYSTEM_UART_MODULE);
     uint8_t canLog = ConfigGetLog(source);
     if (debugger == 0 || canLog == 0) {
@@ -206,6 +229,9 @@ void LogError(const char *format, ...)
  */
 void LogInfo(uint8_t source, const char *format, ...)
 {
+    if (menuSink) {
+        return;
+    }
     unsigned char canLog = ConfigGetLog(source);
     if (canLog != 0) {
         char buffer[LOG_MESSAGE_SIZE] = {0};

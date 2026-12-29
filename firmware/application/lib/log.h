@@ -17,6 +17,7 @@
 #define LOG_SOURCE_SYSTEM CONFIG_DEVICE_LOG_SYSTEM
 #define LOG_SOURCE_UI CONFIG_DEVICE_LOG_UI
 #define LOG_HEX_BYTE_SIZE 4
+void LogSetMenuSink(void (*)(const char *));
 void LogMessage(const char *, const char *);
 void LogRaw(const char *, ...);
 void LogError(const char *, ...);

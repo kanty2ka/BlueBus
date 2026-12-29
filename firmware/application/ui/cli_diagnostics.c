@@ -249,6 +249,12 @@ void CLIDiagnosticsInit(BT_t *bt)
     }
 }
 
+const char *CLILastCodecRate(void)
+{
+    static const char *const rates[] = {"8", "?", "16", "?", "32", "48", "44.1", "88", "96"};
+    return codecSeen ? (codecRate < 9 ? rates[codecRate] : "?") : NULL;
+}
+
 void CLIShowAudio(const CLI_t *cli, uint8_t details)
 {
     const IBus_t *ibus = cli->ibus;
@@ -272,9 +278,8 @@ void CLIShowAudio(const CLI_t *cli, uint8_t details)
         CLIWrite("Outputs: TEL_ON=%u TEL_MUTE=%u TEL_AMP=%u S/PDIF=%s\r\n",
             TEL_ON_V2, TEL_MUTE_V2, PAM_SHDN, SPDIF_RST ? "enabled" : "reset");
         if (codecSeen) {
-            static const char *const rates[] = {"8", "?", "16", "?", "32", "48", "44.1", "88", "96"};
             CLIWrite("BM83 last codec: %s kHz (rate=%02X mode=%02X)\r\n",
-                codecRate < 9 ? rates[codecRate] : "?", codecRate, codecMode);
+                CLILastCodecRate(), codecRate, codecMode);
         } else {
             CLIWrite("BM83 last codec: no report\r\n");
         }

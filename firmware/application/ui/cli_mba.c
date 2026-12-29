@@ -65,9 +65,11 @@ static void Send(BT_t *bt, Step next)
         case DISABLE:
             stopChecks = 0;
             BM83SendCommand(bt, stop, sizeof(stop));
-            if (connectable) {
-                // A central can connect immediately before OFF, even when
-                // the last report was "advertising". Leave Classic alone.
+            break;
+        case WAIT_OFF:
+            if (connectable && !stopChecks) {
+                // Serialize the two commands on MSPK2. A central may connect
+                // just before OFF. Only the BLE link should be disconnected.
                 BM83CommandDisconnect(bt, BM83_CMD_DISCONNECT_PARAM_BLE);
             }
             break;
@@ -284,6 +286,11 @@ void CLIMBAProcess(BT_t *bt)
     if ((step == ACTIVE || step == WAIT_ON || (step == CHECK_ON && acked)) &&
         bt->bleState == BM83_BLE_MBA_STOP) {
         Restore(bt);
+    } else if (step == DISABLE && elapsed >= MBA_TIMEOUT_MS) {
+        // UART 2.06 can omit 00 29 00 on stop. Still disconnect BLE, then
+        // require a new query ACK and 32 00 00 00 before touching the profile.
+        Report("stop ACK missing - checking standby");
+        Send(bt, WAIT_OFF);
     } else if (step == WAIT_ON || step == WAIT_OFF) {
         if (elapsed >= MBA_SETTLE_MS) {
             Send(bt, step == WAIT_ON ? CHECK_ON : CHECK_OFF);
@@ -291,6 +298,15 @@ void CLIMBAProcess(BT_t *bt)
     } else if (step != ACTIVE && elapsed >= MBA_TIMEOUT_MS) {
         Fail(bt, "timeout", 0);
     }
+}
+
+// For the local menu only. Do not query or change the radio on refresh.
+const char *CLIMBAState(void)
+{
+    if (linked && step >= WAIT_ON && step <= ACTIVE) {
+        return services & 1 ? "MBA UART aktiv" : "MBA verbunden";
+    }
+    return connectable ? "MBA Connect" : "MBA Scan";
 }
 
 uint8_t CLIMBACommand(BT_t *bt, const char *action)

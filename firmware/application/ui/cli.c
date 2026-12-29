@@ -41,6 +41,8 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
     cli.bt = bt;
     cli.ibus = ibus;
     cli.terminalReady = 0;
+    cli.autoMenu = 0;
+    CLIMenuClose(&cli);
     cli.terminalReadyTaskId = TimerRegisterScheduledTask(
         &CLITimerTerminalReady,
         &cli,
@@ -88,7 +90,7 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
 void CLIEventWriteBefore(void *ctx, unsigned char *data)
 {
     CLI_t *context = (CLI_t *)ctx;
-    if (context->terminalReady != 2 || context->promptVisible == 0) {
+    if (CLIMenuActive() || context->terminalReady != 2 || context->promptVisible == 0) {
         return;
     }
     UARTSendChar(context->uart, '\r');
@@ -120,7 +122,7 @@ void CLIEventWriteBefore(void *ctx, unsigned char *data)
 void CLIEventWriteComplete(void *ctx, uint8_t *data)
 {
     CLI_t *context = (CLI_t *)ctx;
-    if (context->terminalReady != 2) {
+    if (CLIMenuActive() || context->terminalReady != 2) {
         return;
     }
     context->lastLogTimestamp = TimerGetMillis();
@@ -161,7 +163,9 @@ void CLIWrite(const char *format, ...)
         va_start(args, format);
         vsnprintf(buffer, LOG_MESSAGE_SIZE - 1, format, args);
         va_end(args);
-        UARTSendString(uart, buffer);
+        if (!CLIMenuCapture(buffer)) {
+            UARTSendString(uart, buffer);
+        }
     }
 }
 
@@ -569,7 +573,7 @@ void CLIEventPBAPContactReceived(void *ctx, uint8_t *data)
 
 // A USB request is independent of any question currently shown on the MID.
 // Only an explicit second USB command can release the phone mute.
-static const char *CLISyncBlocked(void)
+const char *CLISyncBlocked(void)
 {
     const char *reason = UIActionBlocked(cli.bt, cli.ibus);
     if (reason != NULL) {
@@ -602,7 +606,9 @@ static uint8_t CLICommandAudio(char **args, uint16_t count)
         return CLI_ERROR_REPORTED;
     }
     if (count == 2) {
-        CLIWrite("Lower volume. Confirm with AUDIO SYNC OK within 10s or AUDIO SYNC CANCEL\r\n");
+        if (!CLIMenuActive()) {
+            CLIWrite("Lower volume. Confirm with AUDIO SYNC OK within 10s or AUDIO SYNC CANCEL\r\n");
+        }
         cli.syncStarted = TimerGetMillis();
         cli.syncPending = 1;
         return CLI_REPLY_SENT;
@@ -633,7 +639,30 @@ void CLIProcess()
         CLISyncBlocked() != NULL)) {
         cli.syncPending = 0;
     }
-    while (cli.lastChar != cli.uart->rxQueue.writeCursor) {
+    if (cli.terminalReady == 0 && SYS_DTR_STATUS == 0) {
+        cli.terminalReady = 1;
+        cli.autoMenu = 1;
+        TimerResetScheduledTask(cli.terminalReadyTaskId);
+    } else if (cli.terminalReady && SYS_DTR_STATUS == 1) {
+        cli.terminalReady = 0;
+        cli.autoMenu = 0;
+        if (CLIMenuActive()) {
+            UARTRXQueueReset(cli.uart);
+            cli.lastChar = cli.uart->rxQueue.readCursor;
+        }
+        CLIMenuClose(&cli);
+    }
+    if (CharQueueGetSize(&cli.uart->rxQueue)) {
+        // A script may already be talking to the CLI before the banner.
+        cli.autoMenu = 0;
+    }
+    // The menu returns only fixed local commands. Never put synthetic bytes
+    // in the UART RX queue or consume the start of a script's next command.
+    const char *menuCommand = CLIMenuActive() ? CLIMenuProcess(&cli) : NULL;
+    if (!menuCommand && CLIMenuActive()) {
+        return;
+    }
+    while (!menuCommand && cli.lastChar != cli.uart->rxQueue.writeCursor) {
         uint8_t nextChar = CharQueueGet(&cli.uart->rxQueue, cli.lastChar);
         if (cli.terminalReady == 2 && cli.promptVisible == 0) {
             CLIWrite(CLI_PROMPT);
@@ -648,17 +677,9 @@ void CLIProcess()
             cli.lastChar++;
         }
     }
-    if (cli.terminalReady == 0 && SYS_DTR_STATUS == 0) {
-        cli.terminalReady = 1;
-        TimerResetScheduledTask(cli.terminalReadyTaskId);
-    }
-    if (cli.terminalReady == 2 && SYS_DTR_STATUS == 1) {
-        cli.terminalReady = 0;
-        cli.syncPending = 0;
-    }
     // Check for the backspace character
     uint16_t backspaceLegnth = CharQueueSeek(&cli.uart->rxQueue, CLI_MSG_DELETE_CHAR);
-    if (backspaceLegnth > 0) {
+    if (!menuCommand && backspaceLegnth > 0) {
         if (cli.lastChar < 2) {
             cli.lastChar = CHAR_QUEUE_SIZE - (3 - cli.lastChar);
         } else {
@@ -676,16 +697,19 @@ void CLIProcess()
         // Remove the character before it
         CharQueueRemoveLast(&cli.uart->rxQueue);
     }
-    uint16_t messageLength = CharQueueSeek(&cli.uart->rxQueue, CLI_MSG_END_CHAR);
+    uint16_t messageLength = menuCommand ? strlen(menuCommand) + 1 :
+        CharQueueSeek(&cli.uart->rxQueue, CLI_MSG_END_CHAR);
     if (messageLength > 0) {
         // Send a newline to keep the CLI pretty
-        UARTSendChar(cli.uart, 0x0A);
+        if (!menuCommand) {
+            UARTSendChar(cli.uart, 0x0A);
+        }
         cli.promptVisible = 0;
         char msg[messageLength];
         uint16_t i;
         uint16_t delimCount = 1;
         for (i = 0; i < messageLength; i++) {
-            char c = CharQueueNext(&cli.uart->rxQueue);
+            char c = menuCommand ? menuCommand[i] : CharQueueNext(&cli.uart->rxQueue);
             if (c == CLI_MSG_DELIMETER) {
                 delimCount++;
             }
@@ -727,6 +751,9 @@ void CLIProcess()
                 cmdSuccess = CLICommandAudio(msgBuf, strlen(msg) + 1 == messageLength ? i : 0);
             } else if (i == 0) {
                 cmdSuccess = 0;
+            } else if (i == 1 && !UtilsStricmp(msgBuf[0], "MENU")) {
+                CLIMenuOpen(&cli);
+                return;
             } else if (UtilsStricmp(msgBuf[0], "BOOTLOADER") == 0) {
                 CLIWrite("Rebooting into bootloader\r\n");
                 uint32_t now = TimerGetMillis();
@@ -1227,74 +1254,51 @@ void CLIProcess()
                 CLIWrite("Build Date: %d/%d\r\n", ConfigGetBuildWeek(), ConfigGetBuildYear());
                 CLIWrite("Hardware Revision: %d\r\n", BOARD_VERSION_STATUS + 1);
             } else if (UtilsStricmp(msgBuf[0], "HELP") == 0 || UtilsStricmp(msgBuf[0], "?") == 0) {
-                CLIWrite("Available Commands:\r\n");
-                CLIWrite("    BOOTLOADER - Reboot into the bootloader immediately\r\n");
+                CLIWrite("Available Commands:\r\n"
+                    "  MENU - USB menu (Q returns to CLI)    VERSION - board and build\r\n"
+                    "  REBOOT - restart    BOOTLOADER - enter USB updater\r\n"
+                    "  RESTORE - factory reset, clears settings\r\n");
                 if (cli.bt->type == BT_BTM_TYPE_BC127) {
-                    CLIWrite("    BT CONFIG - Get the BC127 Configuration\r\n");
-                    CLIWrite("    BT CVC ON/OFF - Enable or Disable Clear Voice Capture\r\n");
-                    CLIWrite("    BT HFP ON/OFF - Enable or Disable HFP. Get the HFP Status without a param.\r\n");
-                    CLIWrite("    BT MGAIN x - Set the Mic gain to x where x is octal C0-D6\r\n");
-                    CLIWrite("    BT MPREAMP ON/OFF - Enable the microphone pre-amp so non-OE microphones work well\r\n");
-                    CLIWrite("    BT PAIR - Enable pairing mode\r\n");
-                    CLIWrite("    BT NAME <name> - Set the module name, up to 32 chars\r\n");
-                    CLIWrite("    BT REBOOT - Reboot the BC127\r\n");
-                    CLIWrite("    BT UNPAIR - Unpair all devices from the BC127\r\n");
-                    CLIWrite("    BT VERSION - Get the BC127 Version Info\r\n");
+                    CLIWrite("BC127\r\n"
+                        "  BT CONFIG    BT VERSION    BT NAME <up to 32 chars>\r\n"
+                        "  BT PAIR    BT REBOOT    BT UNPAIR (all devices)\r\n"
+                        "  BT CVC ON/OFF    BT HFP [ON/OFF]    BT MGAIN C0-D6    BT MPREAMP ON/OFF\r\n");
                 } else {
-                    CLIWrite("    BT CONN - Initiate a connection to the last device\r\n");
-                    CLIWrite("    BT VERSION [ALL/FW/DETAIL/DSP/UART/IC/PROJECT] - Query BM83 versions (default: all)\r\n");
-                    CLIWrite("    BT STATUS - Query Classic Bluetooth link status\r\n");
-                    CLIWrite("    BT LIST - Query the BM83 for the paired device list\r\n");
-                    CLIWrite("    BT PAIR - Enter Pairing Mode\r\n");
-                    CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
-                    CLIWrite("    BT NAME <name> - Set the Bluetooth name, up to 23 chars. Display the name, when run without params\r\n");
-                    CLIWrite("    BT BLE CONN/OFF/STAT - Start, stop or query BLE\r\n");
-                    CLIWrite("    BT BLE MBA ON/CONNECT/OFF/STAT - Microchip app test (USB only)\r\n");
-                    CLIWrite("        ON = scan only, CONNECT = allow BLE connection, OFF = restore\r\n");
-                    CLIWrite("    BT BLE ADVR/ANCS/GATT - BM83 diagnostics\r\n");
-                    CLIWrite("    BT PLAY - Send the AVRCP Play Command\r\n");
-                    CLIWrite("    BT PAUSE - Send the AVRCP Pause Command\r\n");
-                    CLIWrite("    BT RESTORE - Reset the BM83\r\n");
+                    CLIWrite("BM83\r\n"
+                        "  BT VERSION [ALL/FW/DETAIL/DSP/UART/IC/PROJECT]\r\n"
+                        "  BT STATUS    BT LIST    BT MACID    BT NAME [up to 23 chars]\r\n"
+                        "  BT PAIR    BT CONN    BT PLAY    BT PAUSE    BT RESTORE (reset)\r\n"
+                        "  BT BLE CONN/OFF/STAT    BT BLE ADVR/ANCS/GATT\r\n"
+                        "  BT BLE MBA ON/CONNECT/OFF/STAT - scan / connectable / restore / status\r\n");
                 }
-                CLIWrite("    BT PBOPEN - Open a PBAP session with the connected device\r\n");
-                CLIWrite("    BT PBCLOSE - Close the PBAP session\r\n");
-                CLIWrite("    BT PBGET <offset> - Get phonebook contacts starting at offset\r\n");
-                CLIWrite("    BT AT command> - Send raw AT command\r\n");
-                CLIWrite("    BT DIAL <number> <name> - Dial a number and display name\r\n");
-                CLIWrite("    BT REDIAL - Dial last number\r\n");
-                CLIWrite("    GET DAC - Get info from the PCM5122 DAC\r\n");
-                CLIWrite("    GET DSP - Show configured BMW DSP input\r\n");
-                CLIWrite("    GET AUDIO - Show audio, mute and radio diagnostics\r\n");
-                CLIWrite("    AUDIO SYNC - Request radio/DSP sync while parked (USB only)\r\n");
-                CLIWrite("    AUDIO SYNC OK / AUDIO SYNC CANCEL - Confirm within 10s or cancel\r\n");
-                CLIWrite("    GET KEY - Show last remote unlock and EWS observations\r\n");
-                CLIWrite("    GET ERR - Get the Error counter\r\n");
-                CLIWrite("    GET IBUS - Get debug info from the IBus\r\n");
-                CLIWrite("    GET UI - Get the current UI Mode\r\n");
-                CLIWrite("    GET I2S - Read the WM8804 INT/SPD Status registers\r\n");
-                CLIWrite("    GET VIN - Read the stored vehicle VIN\r\n");
-                CLIWrite("    REBOOT - Reboot the device\r\n");
-                CLIWrite("    SET COMFORT BLINKERS x - Set the comfort blinkers between 1 and 8\r\n");
-                CLIWrite("    SET COMFORT LOCK x - Lock the car at the given KM/h. 10, 20 or OFF\r\n");
-                CLIWrite("    SET COMFORT UNLOCK x - Unlock the car at the given ignition position. POS0, POS1 or OFF\r\n");
-                CLIWrite("    SET DAC GAIN xx - Set the PCM5122 gain from 0x00 - 0xCF (higher is lower)\r\n");
-                CLIWrite("    SET DSP INPUT ANALOG/DIGITAL/DEFAULT - Set the CD Changer DSP input\r\n");
-                CLIWrite("    SET HEADLESS ON/OFF - Enable or disable support for vehicles without a BMBT (Uncommon -- Do not use unless directed to)\r\n");
-                CLIWrite("    SET IGN ON/OFF/ALWAYSON - Send the ignition status message or configure the BlueBus to assume the ignition is always on\r\n");
-                CLIWrite("    SET LOG x ON/OFF - Change logging for x (BT, IBUS, SYS, UI)\r\n");
-                CLIWrite("    SET PWROFF ON/OFF - Enable or disable auto power off\r\n");
-                CLIWrite("    SET TEL ON/OFF - Enable/Disable output as the TCU\r\n");
-                CLIWrite("    SET TIME HH MM - Set the IKE Time\r\n");
-                CLIWrite("    SET UI x - Set the UI to x, where x:\r\n");
-                CLIWrite("        x = 1. CD53 (Business Radio)\r\n");
-                CLIWrite("        x = 2. BMBT (Navigation)\r\n");
-                CLIWrite("        x = 3. MID (Multi-Info Display)\r\n");
-                CLIWrite("        x = 4. BMBT / MID\r\n");
-                CLIWrite("        x = 5. Business Navigation (MIR)\r\n");
-                CLIWrite("    RESTORE - Fully Reset the BlueBus and BC127 to factory defaults\r\n");
-                CLIWrite("    VERSION - Get the BlueBus Hardware/Software Versions\r\n");
+                CLIWrite("Phone\r\n"
+                    "  BT PBOPEN    BT PBGET <offset>    BT PBCLOSE    BT AT <command>\r\n"
+                    "  BT DIAL <number> <name>    BT REDIAL\r\n"
+                    "Audio (park and lower volume first)\r\n"
+                    "  GET AUDIO - mute and radio    GET DSP - configured input\r\n"
+                    "  AUDIO SYNC - request radio/DSP sync\r\n"
+                    "  AUDIO SYNC OK - confirm within 10s    AUDIO SYNC CANCEL\r\n");
+                CLIWrite("Diagnostics\r\n"
+                    "  GET KEY - remote and EWS    GET ERR - errors and reset reason\r\n"
+                    "  GET UI    GET VIN    GET DAC    GET I2S (WM8804)    GET IBUS\r\n"
+                    "  GET PWROFF    GET SELFPLAY    SET LOG BT/IBUS/SYS/UI ON/OFF\r\n"
+                    "Settings\r\n"
+                    "  SET DSP INPUT ANALOG/DIGITAL/DEFAULT    SET DAC GAIN 00-CF (hex)\r\n");
+                CLIWrite("  SET COMFORT BLINKERS 1-8    SET COMFORT LOCK 10/20/OFF (km/h)\r\n"
+                    "  SET COMFORT UNLOCK POS0/POS1/OFF    SET TIME HH MM\r\n"
+                    "  SET UI 1=CD53 2=Nav 3=MID 4=Nav+MID 5=MIR\r\n"
+                    "  SET PWROFF ON/OFF    SET SELFPLAY ON/OFF    SET TEL ON/OFF\r\n"
+                    "  SET IGN ON/OFF/ALWAYSON    SET HEADLESS ON/OFF (advanced only)\r\n");
             } else {
                 cmdSuccess = 0;
+            }
+            if (menuCommand) {
+                if (!cmdSuccess) {
+                    CLIWrite("Befehl nicht verfuegbar\r\n");
+                } else if (cmdSuccess == 1 && !strncmp(menuCommand, "SET ", 4)) {
+                    CLIWrite("OK\r\n");
+                }
+                return;
             }
             if (cmdSuccess == 0) {
                 CLIWrite("Command not found. Try HELP or ?\r\n# ");
@@ -1334,7 +1338,17 @@ void CLIProcess()
 void CLITimerTerminalReady(void *ctx)
 {
     if (cli.terminalReady == 1) {
+        if (SYS_DTR_STATUS != 0) {
+            return;
+        }
         cli.terminalReady = 2;
+        if (CLIMenuActive()) {
+            return;
+        }
+        if (cli.autoMenu && !CharQueueGetSize(&cli.uart->rxQueue)) {
+            CLIMenuOpen(&cli);
+            return;
+        }
         char version[9] = {0};
         ConfigGetFirmwareVersionString(version);
         CLIWrite("~~~~~~~~~~~~~~~~~~~~~~~~~\r\n");
@@ -1345,7 +1359,7 @@ void CLITimerTerminalReady(void *ctx)
         cli.promptVisible = 1;
         cli.lastRxTimestamp = TimerGetMillis();
     }
-    if (cli.terminalReady == 2 &&
+    if (!CLIMenuActive() && cli.terminalReady == 2 &&
         cli.promptVisible == 0 &&
         (TimerGetMillis() - cli.lastLogTimestamp) >= CLI_PROMPT_TIMEOUT
     ) {

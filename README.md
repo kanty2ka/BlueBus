@@ -63,16 +63,26 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 
 ### E39 USB diagnostics
 
-The [CLI3 guide](docs/e39-cli.md) covers USB installation, querying the
+The [CLI4 guide](docs/e39-cli.md) covers USB installation, querying the
 BM83 with `BT VERSION`, checking Classic and BLE connections, and using
 `GET AUDIO`, `GET DSP` and `GET KEY` in a parked car. These commands
 read settings and status without changing the BM83 firmware.
+
+With PuTTY at 115200 baud (8N1), the German menu opens on an idle DTR
+connection. Press one key at a time without Enter. Use **4 → 1** for
+live audio diagnostics, **7 → 1** for enabled logs or **Q** for the
+text CLI. Type `MENU` and press Enter to reopen the menu. The live
+audio page uses local status, without polling the car. From this page,
+**2** asks to resync. Lower the volume and confirm with **J** or cancel
+with **N**. Prompts expire after 10 seconds.
 
 For Microchip Bluetooth Audio on the iPad, start with BLE off. Use
 `BT BLE MBA ON` over USB for discovery alone or `BT BLE MBA CONNECT`
 to allow a connection. Both tests temporarily advertise as **BlueBus**.
 `BT BLE MBA STAT` reports the link state. `BT BLE MBA OFF` ends the
 test and restores the bench module's `BLE_BM83SDK` advertising profile.
+CLI4 separates advertising stop from BLE disconnect and checks for
+standby even if the BM83 omits the stop acknowledgement.
 The tests are off at boot. The PIC24 does not forward app commands or
 provide an OTA update.
 

@@ -10,6 +10,7 @@
 #include "lib/bt/bt_bc127.h"
 #include "lib/eeprom.h"
 #include "lib/event.h"
+#include "lib/log.h"
 #include "lib/sfr_setters.h"
 
 extern volatile uint32_t TimerCurrentMillis;
@@ -118,7 +119,7 @@ static void versions(void)
 {
     command("vErSioN");
     expect("BlueBus Firmware: 1.4.43");
-    expect("Build: E39 CLI3");
+    expect("Build: E39 CLI4");
     assert(!writes);
     command("bt  VerSion");
     query(1, 8, 1);
@@ -494,8 +495,9 @@ static void mbaConnect(void)
     reply(0x32, 0, 3, 1);
     expect("services=01 link query=none");
     command("BT BLE MBA OFF");
-    assert(stopAdvertising == stops + 1 && disconnectBLE == drops + 1);
+    assert(stopAdvertising == stops + 1 && disconnectBLE == drops);
     reply(0, 0x29, 0);
+    assert(disconnectBLE == drops + 1);
     reply(0, 0x18, 0);
     mbaSettle();
     reply(0x32, 0, 3, 0); // Still disconnecting. No changes until standby.
@@ -516,13 +518,40 @@ static void mbaConnect(void)
     command("BT BLE STAT");
     BM83SetBLEEnabled(&bt, 0);
     reply(0, 0x29, 0);
-    assert(stopAdvertising == stops + 2 && disconnectBLE == drops + 2);
+    assert(stopAdvertising == stops + 2 && disconnectBLE == drops + 1);
     reply(0x32, 0, 0, 0);
     reply(0, 0x29, 1); // advertising already off while connected
+    assert(disconnectBLE == drops + 2);
     reply(0, 0x18, 0);
     mbaSettle();
     reply(0x32, 0, 0, 0);
     mbaClear();
+
+    // MSPK2 UART 2.06: an unacknowledged stop followed by standby. Neither a
+    // disconnect ACK nor an early standby alone can complete the restoration.
+    mbaReadyToStart(1);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    mbaSettle();
+    reply(0x32, 0, 3, 0);
+    command("BT BLE OFF");
+    le(1,0);
+    TimerCurrentMillis += 1200;
+    CLIProcess();
+    expect("stop ACK missing");
+    assert(last[3] == 0x18 && last[4] == 0x20);
+    reply(0, 0x18, 0);
+    reply(0x32, 0, 0, 0);
+    assert(bt.bleState == BM83_BLE_MBA_STOP);
+    TimerCurrentMillis += 300;
+    CLIProcess();
+    le(0);
+    reply(0x32, 0, 0, 0); // received before the query ACK
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    mbaClear();
+    assert(!strstr(output, "restore unconfirmed"));
 
     // A link that refuses to close must not be reported as restored.
     mbaReadyToStart(1);
@@ -730,6 +759,192 @@ static void audioSync(void)
     assert(syncs == 1 && writes == before);
 }
 
+static void pumpMenu(void)
+{
+    for (unsigned i = 0; i < 100; ++i) CLIProcess();
+}
+
+static void keys(const char *text)
+{
+    output[0] = 0;
+    while (*text) CharQueueAdd(&usb.rxQueue, *text++);
+    pumpMenu();
+    assert(!CharQueueGetSize(&usb.rxQueue));
+}
+
+static void consoleMenu(void)
+{
+    // DTR opens the interactive screen only after an idle terminal attach.
+    unsigned before = writes, changes = eepromWrites, events = syncs;
+    bt.bleState = BM83_BLE_OFF;
+    bt.status = BT_STATUS_CONNECTED;
+    SYS_DTR_STATUS = 1;
+    CLIProcess();
+    SYS_DTR_STATUS = 0;
+    CLIProcess();
+    output[0] = 0;
+    CLITimerTerminalReady(NULL);
+    pumpMenu();
+    expect("Hauptmenue");
+    expect("E39 CLI4");
+    expect("Audio und DSP");
+    expect("\033[92mverbunden");
+    assert(CLIMenuActive());
+    keys("1");
+    keys("1");
+    expect("Build: E39 CLI4");
+    keys("04");
+    expect("DSP Digital");
+    keys("1");
+    expect("Audio live");
+    expect("TEL_MUTE=1");
+    expect("44.1 kHz");
+    output[0] = 0;
+    TimerCurrentMillis += 1000;
+    pumpMenu();
+    assert(!output[0]); // unchanged status does not flood the terminal
+    TEL_MUTE_V2 = 0;
+    TimerCurrentMillis += 1000;
+    pumpMenu();
+    expect("TEL_MUTE=0");
+    keys("2"); // also reachable from the live view
+    expect("AUDIO SYNC ausfuehren?");
+    bus(0x80,5,0xBF,0x18,1,1);
+    keys("J");
+    assert(syncs == events);
+    bus(0x80,5,0xBF,0x18,0,1);
+    keys("\033[3~"); // a PuTTY delete key must never select DSP Digital
+    assert(!strstr(output, "ausfuehren"));
+    keys("2J"); // a paste cannot confirm an unseen question
+    assert(syncs == events);
+    keys("2");
+    expect("AUDIO SYNC ausfuehren?");
+    keys("n");
+    expect("Abgebrochen");
+    keys("2");
+    bt.callStatus = BT_CALL_INCOMING;
+    keys("J");
+    bt.callStatus = BT_CALL_INACTIVE;
+    assert(syncs == events);
+    keys("2");
+    TimerCurrentMillis += 10000;
+    keys("j");
+    assert(syncs == events);
+    keys("2");
+    keys("J");
+    expect("Audio sync requested");
+    expect("Audio live");
+    keys("J");
+    assert(syncs == events + 1);
+    keys("0");
+    keys("4");
+    expect("SET DSP INPUT ANALOG");
+    keys("N");
+    keys("08");
+    keys("1");
+    expect("REBOOT ausfuehren?");
+    keys("0");
+    keys("05");
+    keys("1");
+    expect("GM last unlock");
+    keys("06");
+    keys("1");
+    expect("SET PWROFF ON");
+    SYS_DTR_STATUS = 1;
+    CLIProcess();
+    assert(!CLIMenuActive());
+    SYS_DTR_STATUS = 0;
+    CLIProcess();
+    CLITimerTerminalReady(NULL);
+    pumpMenu();
+    keys("J");
+    assert(writes == before && eepromWrites == changes);
+    keys("3");
+    expect("MBA verbinden");
+    keys("1");
+    le(0);
+    reply(0, 0x29, 0);
+    reply(0x32, 0, 0, 0);
+    le(4,0);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    mbaSettle();
+    reply(0x32, 0, 3, 1);
+    pumpMenu();
+    expect("Transparent UART=active");
+    keys("4");
+    le(1,0);
+    reply(0, 0x29, 0);
+    reply(0, 0x18, 0);
+    mbaSettle();
+    reply(0x32, 0, 0, 0);
+    le(5,0,2,1,0x1A);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    reply(0, 0x29, 0);
+    pumpMenu();
+    expect("BM83 MBA: OFF");
+    keys("02");
+    keys("1");
+    reply(0x1E, 2, 0,0,0,0,0,0);
+    pumpMenu();
+    expect("BM83 Classic: Standby");
+    keys("07");
+    keys("2");
+    expect("SET LOG BT ON");
+    keys("J");
+    assert(eepromWrites == changes + 1 && ConfigGetLog(LOG_SOURCE_BT));
+    output[0] = 0;
+    LogDebug(LOG_SOURCE_BT, "hidden debug");
+    LogWarning("test warning");
+    CLIWrite("remote\033[2Jtext\r\n");
+    pumpMenu();
+    assert(!strstr(output, "hidden debug"));
+    expect("test warning");
+    expect("remote?[2Jtext");
+    keys("1");
+    LogDebug(LOG_SOURCE_BT, "live debug");
+    expect("live debug");
+    keys("0");
+    keys("2");
+    keys("J");
+    assert(eepromWrites == changes + 2 && !ConfigGetLog(LOG_SOURCE_BT));
+    keys("04");
+    keys("4");
+    keys("j");
+    expect("DSP Analog");
+    assert(eepromWrites == changes + 3);
+    keys("q");
+    assert(!CLIMenuActive());
+    command("GET DSP");
+    expect("Analog");
+    keys("MENU\r");
+    assert(CLIMenuActive());
+    keys("VERSION\r");
+    expect("Build: E39 CLI4");
+    assert(!CLIMenuActive());
+    keys("MENU\r");
+    // Check the updater's preamble and word without actually rebooting.
+    keys("\r");
+    const char *word = "bootloader";
+    for (size_t i = 0; word[i]; ++i) {
+        CharQueueAdd(&usb.rxQueue, word[i]);
+        CLIProcess();
+    }
+    assert(!CLIMenuActive() && CharQueueGetSize(&usb.rxQueue) == strlen(word));
+    for (size_t i = 0; word[i]; ++i) assert(CharQueueGetOffset(&usb.rxQueue, i) == word[i]);
+    command("?");
+    expect("Command not found");
+    SYS_DTR_STATUS = 1;
+    CLIProcess();
+    SYS_DTR_STATUS = 0;
+    command("VERSION");
+    CLITimerTerminalReady(NULL);
+    assert(!CLIMenuActive()); // no takeover of an early text session
+}
+
 int main(void)
 {
     BOARD_VERSION_STATUS = BOARD_VERSION_TWO;
@@ -740,6 +955,7 @@ int main(void)
     settings[CONFIG_FIRMWARE_VERSION_PATCH_ADDRESS] = 43;
     CLIInit(&usb, &bt, &ibus);
     command("HELP");
+    expect("MENU - USB menu");
     expect("AUDIO SYNC OK");
     expect("BT BLE MBA ON/CONNECT/OFF/STAT");
     expect("BT VERSION");
@@ -760,10 +976,11 @@ int main(void)
     status();
     snapshots();
     audioSync();
+    assert(eepromWrites == 1); // only our explicit ConfigSetSetting in snapshots()
+    consoleMenu();
     bt.type = BT_BTM_TYPE_BC127;
     command("BT VERSION");
     assert(lastSize == 8 && !memcmp(last, "VERSION", 7) && last[7] == BC127_MSG_END_CHAR);
-    assert(eepromWrites == 1); // only our explicit ConfigSetSetting in snapshots()
-    puts("USB CLI and BM83 diagnostics passed");
+    puts("USB CLI, PuTTY menu and BM83 diagnostics passed");
     return 0;
 }
