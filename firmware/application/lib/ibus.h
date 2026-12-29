@@ -754,6 +754,13 @@ typedef struct IBus_t {
     uint8_t txRetries: 2;
     uint32_t rxLastStamp;
     uint32_t txLastStamp;
+    // Passive observations only. Never persisted or used for authorization.
+    uint32_t lastUnlockTime;
+    uint32_t lastEWSTime;
+    uint8_t lastUnlock;
+    uint8_t lastEWSStatus;
+    uint8_t lastEWSKey;
+    uint8_t ewsSeen;
     int8_t ambientTemperature;
     char ambientTemperatureCalculated[7];
     int16_t coolantTemperature;

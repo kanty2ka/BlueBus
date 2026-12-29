@@ -49,6 +49,7 @@ void CLIInit(UART_t *uart, BT_t *bt, IBus_t *ibus)
     cli.lastRxTimestamp = 0;
     cli.lastLogTimestamp = 0;
     cli.promptVisible = 0;
+    CLIDiagnosticsInit(bt);
     EventRegisterCallback(
         BT_EVENT_BTM_ADDRESS,
         &CLIEventBTBTMAddress,
@@ -370,7 +371,10 @@ void CLICommandBTBC127(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
  */
 void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
 {
-    if (UtilsStricmp(msgBuf[1], "CONN") == 0) {
+    if (UtilsStricmp(msgBuf[1], "VERSION") == 0) {
+        *cmdSuccess = delimCount <= 3 ?
+            CLIQueryBM83Version(cli.bt, delimCount == 3 ? msgBuf[2] : NULL) : 0;
+    } else if (UtilsStricmp(msgBuf[1], "CONN") == 0) {
         uint8_t command[] = {
             BM83_CMD_PROFILES_LINK_BACK,
             0x01
@@ -385,8 +389,7 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         } else if (UtilsStricmp(msgBuf[2], "OFF") == 0) {
             BM83SetBLEEnabled(cli.bt, 0);
         } else if (UtilsStricmp(msgBuf[2], "STAT") == 0) {
-            uint8_t cmd[] = {BM83_CMD_LE_SIGNALING_CMD, 0x00};
-            BM83SendCommand(cli.bt, cmd, sizeof(cmd));
+            *cmdSuccess = CLIQueryBM83Status(cli.bt, 1);
         } else if (UtilsStricmp(msgBuf[2], "ADVR") == 0) {
             uint8_t cmd[] = {0x29, 0x04, 0x00};
             BM83SendCommand(cli.bt, cmd, sizeof(cmd));
@@ -401,7 +404,7 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         }
     } else if (UtilsStricmp(msgBuf[1], "LIST") == 0) {
         BM83CommandReadPairedDevices(cli.bt);
-    } else if (UtilsStricmp(msgBuf[1], "INFO") == 0) {
+    } else if (UtilsStricmp(msgBuf[1], "INFO") == 0 && delimCount == 4) {
         uint8_t database = UtilsStrToHex(msgBuf[3]);
         if (UtilsStricmp(msgBuf[2], "NAME") == 0) {
             uint8_t cmd[] = {0x16, database, 0x00};
@@ -412,9 +415,11 @@ void CLICommandBTBM83(char **msgBuf, uint8_t *cmdSuccess, uint8_t delimCount)
         } else if (UtilsStricmp(msgBuf[2], "AVR") == 0) {
             uint8_t cmd[] = {0x16, database, 0x03};
             BM83SendCommand(cli.bt, cmd, sizeof(cmd));
+        } else {
+            *cmdSuccess = 0;
         }
     } else if (UtilsStricmp(msgBuf[1], "STATUS") == 0) {
-        BM83CommandReadLinkStatus(cli.bt);
+        *cmdSuccess = delimCount == 2 ? CLIQueryBM83Status(cli.bt, 0) : 0;
     } else if (UtilsStricmp(msgBuf[1], "PAIR") == 0) {
         BM83CommandPairingEnable(cli.bt);
     } else if (UtilsStricmp(msgBuf[1], "MACID") == 0) {
@@ -562,6 +567,7 @@ void CLIEventPBAPContactReceived(void *ctx, uint8_t *data)
  */
 void CLIProcess()
 {
+    CLIDiagnosticsProcess(cli.bt);
     while (cli.lastChar != cli.uart->rxQueue.writeCursor) {
         uint8_t nextChar = CharQueueGet(&cli.uart->rxQueue, cli.lastChar);
         if (cli.terminalReady == 2 && cli.promptVisible == 0) {
@@ -571,7 +577,7 @@ void CLIProcess()
         if (nextChar != CLI_MSG_DELETE_CHAR) {
             UARTSendChar(cli.uart, nextChar);
         }
-        if (cli.lastChar >= CHAR_QUEUE_SIZE) {
+        if (cli.lastChar + 1 >= CHAR_QUEUE_SIZE) {
             cli.lastChar = 0;
         } else {
             cli.lastChar++;
@@ -611,7 +617,7 @@ void CLIProcess()
         cli.promptVisible = 0;
         char msg[messageLength];
         uint16_t i;
-        uint8_t delimCount = 1;
+        uint16_t delimCount = 1;
         for (i = 0; i < messageLength; i++) {
             char c = CharQueueNext(&cli.uart->rxQueue);
             if (c == CLI_MSG_DELIMETER) {
@@ -624,6 +630,12 @@ void CLIProcess()
                 // terminator instead
                 msg[i] = '\0';
             }
+        }
+        // Token counts passed to the command handlers are eight bits wide.
+        if (delimCount > UINT8_MAX) {
+            CLIWrite("Too many arguments\r\n# ");
+            cli.promptVisible = 1;
+            return;
         }
         uint8_t cmdSuccess = 1;
         if (messageLength > 1) {
@@ -696,8 +708,14 @@ void CLIProcess()
                 } else {
                     CLICommandBTBM83(msgBuf, &cmdSuccess, i);
                 }
-            } else if (UtilsStricmp(msgBuf[0], "GET") == 0) {
-                if (UtilsStricmp(msgBuf[1], "BYTE") == 0 && delimCount == 3) {
+            } else if (UtilsStricmp(msgBuf[0], "GET") == 0 && i >= 2) {
+                if (i == 2 && UtilsStricmp(msgBuf[1], "DSP") == 0) {
+                    CLIShowAudio(&cli, 0);
+                } else if (i == 2 && UtilsStricmp(msgBuf[1], "AUDIO") == 0) {
+                    CLIShowAudio(&cli, 1);
+                } else if (i == 2 && UtilsStricmp(msgBuf[1], "KEY") == 0) {
+                    CLIShowKey(cli.ibus);
+                } else if (UtilsStricmp(msgBuf[1], "BYTE") == 0 && i == 3) {
                     uint8_t byte = UtilsStrToHex(msgBuf[2]);
                     if (
                         byte >= CONFIG_SETTING_START_ADDRESS &&
@@ -1151,6 +1169,8 @@ void CLIProcess()
                     CLIWrite("    BT VERSION - Get the BC127 Version Info\r\n");
                 } else {
                     CLIWrite("    BT CONN - Initiate a connection to the last device\r\n");
+                    CLIWrite("    BT VERSION [ALL/FW/DETAIL/DSP/UART/IC/PROJECT] - Query BM83 versions (default: all)\r\n");
+                    CLIWrite("    BT STATUS - Query Classic Bluetooth link status\r\n");
                     CLIWrite("    BT LIST - Query the BM83 for the paired device list\r\n");
                     CLIWrite("    BT PAIR - Enter Pairing Mode\r\n");
                     CLIWrite("    BT MACID - Query the BM83 for the MAC Address\r\n");
@@ -1168,6 +1188,9 @@ void CLIProcess()
                 CLIWrite("    BT DIAL <number> <name> - Dial a number and display name\r\n");
                 CLIWrite("    BT REDIAL - Dial last number\r\n");
                 CLIWrite("    GET DAC - Get info from the PCM5122 DAC\r\n");
+                CLIWrite("    GET DSP - Show configured BMW DSP input\r\n");
+                CLIWrite("    GET AUDIO - Show audio, mute and radio diagnostics\r\n");
+                CLIWrite("    GET KEY - Show last remote unlock and EWS observations\r\n");
                 CLIWrite("    GET ERR - Get the Error counter\r\n");
                 CLIWrite("    GET IBUS - Get debug info from the IBus\r\n");
                 CLIWrite("    GET UI - Get the current UI Mode\r\n");
@@ -1198,6 +1221,8 @@ void CLIProcess()
             }
             if (cmdSuccess == 0) {
                 CLIWrite("Command not found. Try HELP or ?\r\n# ");
+            } else if (cmdSuccess == CLI_ERROR_REPORTED) {
+                CLIWrite(CLI_PROMPT);
             } else {
                 CLIWrite("OK\r\n# ");
             }

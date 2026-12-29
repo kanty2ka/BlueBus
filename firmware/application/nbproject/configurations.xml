@@ -95,6 +95,7 @@
         <itemPath>ui/bmbt.c</itemPath>
         <itemPath>ui/cd53.c</itemPath>
         <itemPath>ui/cli.c</itemPath>
+        <itemPath>ui/cli_diagnostics.c</itemPath>
         <itemPath>ui/mid.c</itemPath>
       </logicalFolder>
       <itemPath>main.c</itemPath>

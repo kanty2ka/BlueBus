@@ -1,5 +1,7 @@
 # BlueBus im E39 – BLE-Test 1
 
+Die folgende Anleitung beschreibt die Datei BLE1. Die neuere [CLI1-Firmware mit USB-Diagnose](e39-cli.md) unterstützt dieselben BLE-Testanfragen. Bei `VERSION` lautet ihre Build-Kennung `E39 CLI1`.
+
 Diese Testfirmware basiert auf **1.4.43** im Branch `e39-mid-dsp`. Sie nutzt den BM83 in BlueBus-Hardwareversion 2. Der erste Test funktioniert am Schreibtisch mit USB und nRF Connect. Für die MID-Taste und das Abschalten über die Zündung brauchst du später das Auto.
 
 **Ziel** ist eine Antwort, die in nRF Connect ankommt. Der BlueBus akzeptiert nur die unten aufgeführten Anfragen. Es gibt keine Weiterleitung an die USB-Konsole, keinen Schreibzugriff auf Einstellungen und kein Firmwareupdate per Funk. Der USB-Bootloader bleibt unverändert. Die Testfunktion hat keine eigene Authentifizierung. Lass sie nur während des Tests eingeschaltet.
@@ -74,7 +76,7 @@ cc -std=c11 -Wall -Wextra -Werror -Itests/ble -Ifirmware/application/lib \
 /tmp/bluebus-ble-test
 ```
 
-Für die Anwendung Microchip XC16 2.10 in den Suchpfad aufnehmen und `XC16_DFP` auf das Unterverzeichnis `xc16` von Microchip PIC24F-GA-GB_DFP 1.9.336 setzen. Das Ziel ist der PIC24FJ1024GA606.
+Für den Vergleich mit BLE1 den Quellstand [8123fe2](https://github.com/kanty2ka/BlueBus/commit/8123fe2) verwenden. Für die Anwendung Microchip XC16 2.10 in den Suchpfad aufnehmen und `XC16_DFP` auf das Unterverzeichnis `xc16` von Microchip PIC24F-GA-GB_DFP 1.9.336 setzen. Das Ziel ist der PIC24FJ1024GA606.
 
 ```sh
 utility/build_application.sh

@@ -1376,54 +1376,6 @@ void BM83ProcessEventPBAP(BT_t *bt, uint8_t *data, uint16_t length)
 }
 
 /**
- * BM83ProcessEventReadLinkStatus()
- *     Description:
- *         Process Link Status Information
- *     Params:
- *         BT_t *bt - A pointer to the module object
- *         uint8_t *data - The data portion of the frame,
- *             beginning with the byte after the event code
- *         uint16_t length - The length of the data
- *     Returns:
- *         void
- */
-void BM83ProcessEventReadLinkStatus(BT_t *bt, uint8_t *data, uint16_t length)
-{
-    switch (data[BM83_FRAME_DB0]) {
-        case BM83_DATA_LINK_STATE_POWER_OFF:
-            LogDebug(LOG_SOURCE_BT, "BT: Powered Off");
-            bt->status = BT_STATUS_OFF;
-            bt->powerState = BT_STATE_OFF;
-            // Call the boot event so we can turn the BT Module back on
-            EventTriggerCallback(BT_EVENT_BOOT, 0);
-            break;
-        case BM83_DATA_LINK_STATE_PAIRING_ON:
-            LogDebug(LOG_SOURCE_BT, "BT: Pairing On");
-            bt->discoverable = BT_STATE_ON;
-            break;
-        case BM83_DATA_LINK_STATE_STANDBY:
-            LogDebug(LOG_SOURCE_BT, "BT: Standby On");
-            uint8_t currentStatus = bt->status;
-            bt->status = BT_STATUS_DISCONNECTED;
-            bt->powerState = BT_STATE_STANDBY;
-            if (currentStatus == BT_STATUS_CONNECTING) {
-                EventTriggerCallback(BT_EVENT_DEVICE_DISCONNECTED, 0);
-            } else {
-                EventTriggerCallback(BT_EVENT_BOOT_STATUS, 0);
-            }
-            break;
-        case BM83_DATA_LINK_STATE_HF_CONNECTED_ONLY:
-        case BM83_DATA_LINK_STATE_A2DP_CONNECTED_ONLY:
-        case BM83_DATA_LINK_STATE_SPP_CONNECTED_ONLY:
-        case BM83_DATA_LINK_STATE_MULTI_PROFILES_CONNECTED:
-            bt->connectable = BT_STATE_ON;
-            bt->discoverable = BT_STATE_OFF;
-            bt->status = BT_STATUS_CONNECTED;
-            break;
-    }
-}
-
-/**
  * BM83ProcessEventReadLinkedDeviceInformation()
  *     Description:
  *         Process Linked Device Information (Remote device name)
@@ -1579,6 +1531,9 @@ void BM83ProcessEventReportLinkBackStatus(BT_t *bt, uint8_t *data, uint16_t leng
  */
 void BM83ProcessEventReportTypeCodec(BT_t *bt, uint8_t *data, uint16_t length)
 {
+    if (length < 2) {
+        return;
+    }
     // DB0 = Sample Rate, DB1 = Mode
     uint8_t eventData[2] = {data[BM83_FRAME_DB0], data[BM83_FRAME_DB1]};
     EventTriggerCallback(BT_EVENT_DSP_STATUS, eventData);
@@ -1738,6 +1693,16 @@ void BM83Process(BT_t *bt)
                 uint8_t ack[] = {BM83_CMD_EVENT_ACK, event};
                 BM83SendCommand(bt, ack, sizeof(ack));
             }
+            // Read_Link_Status_Reply is a diagnostic snapshot. Only real
+            // BTM status changes should drive power and connection handlers.
+            if (event == BM83_EVT_READ_BTM_VERSION_REPLY ||
+                event == BM83_EVT_REPORT_IC_VERSION_INFO ||
+                event == BM83_EVT_READ_LINK_STATUS_REPLY ||
+                event == BM83_EVT_LE_SIGNALING_EVENT ||
+                event == BM83_EVT_COMMAND_ACK
+            ) {
+                EventTriggerCallback(BT_EVENT_BM83_REPLY, rawFrame);
+            }
             if (event == BM83_EVT_LE_SIGNALING_EVENT || event == BM83_EVT_REPORT_SPP_IAP_DATA ||
                 event == BM83_EVT_COMMAND_ACK
             ) {
@@ -1760,9 +1725,6 @@ void BM83Process(BT_t *bt)
             }
             if (event == BM83_EVT_PBAPC_EVENT) {
                 BM83ProcessEventPBAP(bt, eventData, dataLength);
-            }
-            if (event == BM83_EVT_READ_LINK_STATUS_REPLY) {
-                BM83ProcessEventReadLinkStatus(bt, eventData, dataLength);
             }
             if (event == BM83_EVT_READ_LINKED_DEVICE_INFORMATION_REPLY) {
                 BM83ProcessEventReadLinkedDeviceInformation(

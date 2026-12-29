@@ -94,7 +94,10 @@ int main(void)
     check(sample, sizeof(sample), "Hallo E39");
     status(3, 3);
     command("E39", "Hallo E39");
-    command("VERSION", "1.4.43 E39 BLE1");
+    command("VERSION", "1.4.43 E39 CLI1");
+    command("BT VERSION", NULL);
+    command("GET AUDIO", NULL);
+    command("GET KEY", NULL);
     command("GET UI", "UI 3");
     command("GET DSP", "DSP Default");
     input = CONFIG_SETTING_DSP_INPUT_SPDIF;

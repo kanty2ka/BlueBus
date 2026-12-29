@@ -61,6 +61,13 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 | CD53 | Business CD Radio | 11-character single line |
 | MIR | Multi-Information Radio | Single line display |
 
+### E39 USB diagnostics
+
+The [CLI1 guide](docs/e39-cli.md) covers USB installation, querying the
+BM83 with `BT VERSION`, checking Classic and BLE connections, and using
+`GET AUDIO`, `GET DSP` and `GET KEY` in a parked car. These commands
+read settings and status without changing the BM83 firmware.
+
 ### MID temperature display
 
 Select BlueBus (CD changer) and press **OBC** beside **Pair** on the

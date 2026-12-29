@@ -1,0 +1,269 @@
+/* Read-only diagnostics for the USB console. No requests originate on BLE. */
+#include "cli.h"
+#include "../lib/bt/bt_bm83.h"
+#include "../lib/config.h"
+#include "../lib/event.h"
+#include "../lib/timer.h"
+#include "../lib/utils.h"
+
+#define QUERY_TIMEOUT_MS 1200
+
+// Microchip Audio UART Command Set 5.2.8, 5.2.44, 7.19 and 7.49.
+// Length counts only event parameters, including the type for event 0x18.
+typedef struct {
+    const char *name;
+    uint8_t command;
+    uint8_t argument;
+    uint8_t event;
+    uint8_t length;
+} BM83Query_t;
+
+static const BM83Query_t versions[] = {
+    {"FW",      BM83_CMD_READ_BTM_VERSION,     0x01, BM83_EVT_READ_BTM_VERSION_REPLY, 3},
+    {"DETAIL",  BM83_CMD_READ_BTM_VERSION,     0x03, BM83_EVT_READ_BTM_VERSION_REPLY, 5},
+    {"DSP",     BM83_CMD_READ_BTM_VERSION,     0x04, BM83_EVT_READ_BTM_VERSION_REPLY, 5},
+    {"UART",    BM83_CMD_READ_BTM_VERSION,     0x00, BM83_EVT_READ_BTM_VERSION_REPLY, 3},
+    {"IC",      BM83_CMD_READ_IC_VERSION_INFO, 0x00, BM83_EVT_REPORT_IC_VERSION_INFO, 21},
+    {"PROJECT", BM83_CMD_READ_BTM_VERSION,     0x05, BM83_EVT_READ_BTM_VERSION_REPLY, 4}
+};
+#define VERSION_COUNT (sizeof(versions) / sizeof(versions[0]))
+
+static const BM83Query_t classic = {
+    "Classic", BM83_CMD_READ_LINK_STATUS, 0, BM83_EVT_READ_LINK_STATUS_REPLY, 7
+};
+static const BM83Query_t ble = {
+    "BLE", BM83_CMD_LE_SIGNALING_CMD, 0, BM83_EVT_LE_SIGNALING_EVENT, 3
+};
+
+// The BM83 ACK contains only the opcode. Keep at most one query outstanding.
+static const BM83Query_t *pending;
+static uint8_t remaining;
+static uint32_t sentAt;
+static uint8_t codecSeen, codecRate, codecMode;
+
+static void SendQuery(BT_t *bt)
+{
+    uint8_t cmd[] = {pending->command, pending->argument};
+    sentAt = TimerGetMillis();
+    if (pending == &classic) {
+        BM83CommandReadLinkStatus(bt);
+    } else {
+        BM83SendCommand(bt, cmd, sizeof(cmd));
+    }
+}
+
+static uint8_t StartQuery(BT_t *bt, const BM83Query_t *query, uint8_t count)
+{
+    if (pending != NULL) {
+        CLIWrite("BM83 busy: waiting for %s\r\n", pending->name);
+        return CLI_ERROR_REPORTED;
+    }
+    pending = query;
+    remaining = count;
+    SendQuery(bt);
+    return 1;
+}
+
+uint8_t CLIQueryBM83Version(BT_t *bt, const char *field)
+{
+    if (field == NULL || UtilsStricmp(field, "ALL") == 0) {
+        return StartQuery(bt, versions, VERSION_COUNT);
+    }
+    uint8_t i;
+    for (i = 0; i < VERSION_COUNT; i++) {
+        if (UtilsStricmp(field, versions[i].name) == 0) {
+            return StartQuery(bt, &versions[i], 1);
+        }
+    }
+    CLIWrite("Usage: BT VERSION [ALL/FW/DETAIL/DSP/UART/IC/PROJECT]\r\n");
+    return CLI_ERROR_REPORTED;
+}
+
+uint8_t CLIQueryBM83Status(BT_t *bt, uint8_t le)
+{
+    return StartQuery(bt, le ? &ble : &classic, 1);
+}
+
+static void FinishQuery(BT_t *bt)
+{
+    EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
+    if (--remaining) {
+        pending++;
+        SendQuery(bt);
+    } else {
+        pending = NULL;
+    }
+}
+
+// Use the main loop, not a blocking wait, so a missing reply cannot stall
+// I-Bus traffic or prevent handling the next Bluetooth event.
+void CLIDiagnosticsProcess(BT_t *bt)
+{
+    if (pending != NULL && (uint32_t)(TimerGetMillis() - sentAt) >= QUERY_TIMEOUT_MS) {
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        CLIWrite("BM83 %s: timeout\r\n", pending->name);
+        FinishQuery(bt);
+    }
+}
+
+static void ShowReply(const uint8_t *d)
+{
+    if (pending == &ble) {
+        static const char *const states[] = {"Standby", "Advertising", "Scanning", "Connected"};
+        CLIWrite("BM83 BLE: %s (%02X), Transparent UART=%s ANCS=%s (services=%02X)\r\n",
+            d[1] < 4 ? states[d[1]] : "Unknown", d[1],
+            (d[2] & 1) ? "active" : "inactive", (d[2] & 2) ? "active" : "inactive", d[2]);
+    } else if (pending == &classic) {
+        static const char *const states[] = {
+            "Off", "Pairing", "Standby", "HFP", "A2DP", "SPP", "Multiple profiles"
+        };
+        uint8_t profiles = d[1] | d[2];
+        CLIWrite("BM83 Classic: %s (%02X), A2DP=%u AVRCP=%u HFP=%u streaming=%u/%u\r\n",
+            d[0] < 7 ? states[d[0]] : "Unknown", d[0], (profiles & 3) != 0,
+            (profiles & 4) != 0, (profiles & 8) != 0, d[5], d[6]);
+    } else if (pending->event == BM83_EVT_REPORT_IC_VERSION_INFO) {
+        // The 14-byte body ID is binary, not a NUL-terminated string.
+        char body[29];
+        const char *hex = "0123456789ABCDEF";
+        uint8_t i;
+        for (i = 0; i < 14; i++) {
+            body[2 * i] = hex[d[i] >> 4];
+            body[2 * i + 1] = hex[d[i] & 15];
+        }
+        body[28] = '\0';
+        CLIWrite("BM83 IC: %s ROM=%02X.%02X segment=%02X table=%02X.%02X DSP=%02X.%02X\r\n",
+            body, d[14], d[15], d[16], d[17], d[18], d[19], d[20]);
+    } else if (pending->argument == 0x05) {
+        // Never forward arbitrary control characters to the terminal.
+        if (d[1] >= 32 && d[1] <= 126 && d[2] >= 32 && d[2] <= 126 &&
+            d[3] >= 32 && d[3] <= 126) {
+            CLIWrite("BM83 PROJECT: %c%c%c\r\n", d[1], d[2], d[3]);
+        } else {
+            CLIWrite("BM83 PROJECT: %02X %02X %02X\r\n", d[1], d[2], d[3]);
+        }
+    } else if (pending->length == 5) {
+        CLIWrite("BM83 %s: %02X.%02X.%02X%02X\r\n", pending->name, d[1], d[2], d[3], d[4]);
+    } else {
+        CLIWrite("BM83 %s: %02X.%02X\r\n", pending->name, d[1], d[2]);
+    }
+}
+
+static void QueryReply(void *ctx, uint8_t *frame)
+{
+    if (pending == NULL) {
+        return;
+    }
+    // BM83Process has checked the UART header, full frame length and checksum.
+    uint16_t length = (((uint16_t)frame[1] << 8) | frame[2]) - 1;
+    uint8_t event = frame[BM83_OFFSET_EVENT_CODE];
+    const uint8_t *d = frame + BM83_OFFSET_EVENT_DATA;
+    if (event == BM83_EVT_COMMAND_ACK) {
+        static const char *const errors[] = {
+            "OK", "disallowed", "unknown command", "invalid parameter", "busy", "memory full"
+        };
+        if (length != 2 || d[0] != pending->command || d[1] == 0) {
+            return; // A successful ACK is not the requested data.
+        }
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        CLIWrite("BM83 %s: rejected (ACK %02X, %s)\r\n", pending->name, d[1],
+            d[1] < 6 ? errors[d[1]] : "unknown status");
+    } else {
+        if (event != pending->event) {
+            return;
+        }
+        // Ignore unrelated LE events and delayed replies for another version.
+        uint8_t unavailable = event == BM83_EVT_READ_BTM_VERSION_REPLY &&
+            length == 3 && d[0] == 0xFF && d[1] == 0xFF && d[2] == 0xFF;
+        if (length && !unavailable && (event == BM83_EVT_READ_BTM_VERSION_REPLY || pending == &ble) &&
+            d[0] != pending->argument
+        ) {
+            return;
+        }
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        if (unavailable) {
+            CLIWrite("BM83 %s: unavailable (FF FF FF)\r\n", pending->name);
+        } else if (length != pending->length) {
+            CLIWrite("BM83 %s: unexpected length %u (expected %u)\r\n",
+                pending->name, length, pending->length);
+        } else {
+            ShowReply(d);
+        }
+    }
+    FinishQuery(ctx);
+}
+
+static void RecordCodec(void *ctx, uint8_t *data)
+{
+    codecRate = data[0];
+    codecMode = data[1];
+    codecSeen = 1;
+}
+
+void CLIDiagnosticsInit(BT_t *bt)
+{
+    pending = NULL;
+    codecSeen = 0;
+    if (bt->type == BT_BTM_TYPE_BM83) {
+        EventRegisterCallback(BT_EVENT_BM83_REPLY, &QueryReply, bt);
+        EventRegisterCallback(BT_EVENT_DSP_STATUS, &RecordCodec, bt);
+    }
+}
+
+void CLIShowAudio(const CLI_t *cli, uint8_t details)
+{
+    const IBus_t *ibus = cli->ibus;
+    uint8_t input = ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC);
+    CLIWrite("DSP input (configured): %s\r\n", input == CONFIG_SETTING_DSP_INPUT_SPDIF ?
+        "Digital" : input == CONFIG_SETTING_DSP_INPUT_ANALOG ? "Analog" : "Default");
+    if (!details) {
+        return;
+    }
+    uint8_t cdc = ibus->cdChangerFunction;
+    CLIWrite("Ignition=%02X CDC=%s (%02X) radio seen=%u DSP seen=%u\r\n",
+        ibus->ignitionStatus, cdc == IBUS_CDC_FUNC_PLAYING ? "playing" :
+        cdc == IBUS_CDC_FUNC_PAUSE ? "paused" :
+        cdc == IBUS_CDC_FUNC_NOT_PLAYING ? "stopped" : "other",
+        cdc, ibus->moduleStatus.RAD, ibus->moduleStatus.DSP);
+    CLIWrite("Call=%s (%u) SCO=%s\r\n",
+        cli->bt->callStatus == BT_CALL_INACTIVE ? "idle" : "busy", cli->bt->callStatus,
+        cli->bt->scoStatus == BT_CALL_SCO_OPEN ? "open" : "closed");
+    // Output latches show what the PIC requested, not actual audio or bus voltages.
+    if (cli->bt->type == BT_BTM_TYPE_BM83) {
+        CLIWrite("Outputs: TEL_ON=%u TEL_MUTE=%u TEL_AMP=%u S/PDIF=%s\r\n",
+            TEL_ON_V2, TEL_MUTE_V2, PAM_SHDN, SPDIF_RST ? "enabled" : "reset");
+        if (codecSeen) {
+            static const char *const rates[] = {"8", "?", "16", "?", "32", "48", "44.1", "88", "96"};
+            CLIWrite("BM83 last codec: %s kHz (rate=%02X mode=%02X)\r\n",
+                codecRate < 9 ? rates[codecRate] : "?", codecRate, codecMode);
+        } else {
+            CLIWrite("BM83 last codec: no report\r\n");
+        }
+    } else {
+        CLIWrite("Outputs: TEL_ON=%u TEL_MUTE=%u TEL_AMP=%u\r\n",
+            TEL_ON_V1, TEL_MUTE_V1, PAM_SHDN);
+    }
+}
+
+void CLIShowKey(const IBus_t *ibus)
+{
+    // Never equate a radio remote slot with an EWS key or a person's identity.
+    if (ibus->lastUnlock) {
+        CLIWrite("GM last unlock: slot=%u raw=%02X at %lu ms\r\n",
+            (ibus->lastUnlock >> 1) & 3, ibus->lastUnlock, (unsigned long)ibus->lastUnlockTime);
+    } else {
+        CLIWrite("GM last unlock: not seen\r\n");
+    }
+    if (!ibus->ewsSeen) {
+        CLIWrite("EWS last report: not seen\r\n");
+    } else {
+        CLIWrite("EWS last report: status=%02X raw=%02X at %lu ms",
+            ibus->lastEWSStatus, ibus->lastEWSKey, (unsigned long)ibus->lastEWSTime);
+        if (ibus->lastEWSStatus == 0 || ibus->lastEWSKey == 0xFF) {
+            CLIWrite(" (no key)\r\n");
+        } else if (ibus->lastEWSStatus == 1 || ibus->lastEWSStatus == 4) {
+            CLIWrite(" (slot=%u)\r\n", ibus->lastEWSKey);
+        } else {
+            CLIWrite(" (unknown)\r\n");
+        }
+    }
+}

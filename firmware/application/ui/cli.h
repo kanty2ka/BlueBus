@@ -19,6 +19,7 @@
 #define CLI_PROMPT "# "
 #define CLI_PROMPT_LENGTH 2
 #define CLI_PROMPT_TIMEOUT 250
+#define CLI_ERROR_REPORTED 2
 /**
  * CLI_t
  *     Description:
@@ -43,6 +44,12 @@ typedef struct CLI_t {
     uint8_t promptVisible;
 } CLI_t;
 void CLIInit(UART_t *, BT_t *, IBus_t *);
+void CLIDiagnosticsInit(BT_t *);
+void CLIDiagnosticsProcess(BT_t *);
+uint8_t CLIQueryBM83Version(BT_t *, const char *);
+uint8_t CLIQueryBM83Status(BT_t *, uint8_t);
+void CLIShowAudio(const CLI_t *, uint8_t);
+void CLIShowKey(const IBus_t *);
 void CLIEventWriteBefore(void *, unsigned char *);
 void CLIEventWriteComplete(void *, unsigned char *);
 void CLIWrite(const char *, ...);

@@ -1,0 +1,297 @@
+/* Simulate the two serial ports and feed actual framed BM83 and I-Bus data. */
+#define DEFINE_TEST_REGISTERS
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ui/cli.h"
+#include "lib/bt.h"
+#include "lib/bt/bt_bm83.h"
+#include "lib/bt/bt_bc127.h"
+#include "lib/eeprom.h"
+#include "lib/event.h"
+#include "lib/sfr_setters.h"
+
+extern volatile uint32_t TimerCurrentMillis;
+static UART_t usb;
+static BT_t bt;
+static IBus_t ibus;
+static char output[8192];
+static uint8_t last[64], settings[256];
+static unsigned eepromWrites, writes, acks, lastSize;
+
+uint8_t EEPROMReadByte(uint32_t addr) { assert(addr < sizeof(settings)); return settings[addr]; }
+void EEPROMWriteByte(uint32_t addr, uint8_t value) { assert(addr < sizeof(settings)); settings[addr] = value; eepromWrites++; }
+int8_t I2CPoll(uint8_t addr) { assert(0); }
+int8_t I2CWrite(uint8_t addr, uint8_t reg, uint8_t value) { assert(addr < sizeof(settings)); settings[addr] = value; eepromWrites++; }
+int8_t I2CRead(uint8_t addr, uint8_t reg, uint8_t *value) { assert(0); }
+void TrapWait(void) { assert(0); }
+void SetTIMERIF(unsigned a, unsigned b) {}
+void UARTReportErrors(UART_t *uart) {}
+void UARTRXQueueReset(UART_t *uart) { CharQueueReset(&uart->rxQueue); }
+UART_t *UARTGetModuleHandler(uint8_t id) { return &usb; }
+void UARTSendChar(UART_t *uart, uint8_t ch) { assert(uart == &usb); }
+
+void UARTSendString(UART_t *uart, char *text)
+{
+    assert(uart == &usb && strlen(output) + strlen(text) < sizeof(output));
+    strcat(output, text);
+}
+
+void UARTSendData(UART_t *uart, uint8_t *frame, uint16_t length)
+{
+    assert(uart == &bt.uart && length <= sizeof(last));
+    if (bt.type == BT_BTM_TYPE_BM83) {
+        uint8_t sum = 0;
+        for (size_t i = 1; i < length; i++) sum += frame[i];
+        assert(!sum && frame[0] == 0xAA && frame[1] == 0 && frame[2] + 4 == length);
+        if (frame[3] == BM83_CMD_EVENT_ACK) {
+            acks++;
+            return;
+        }
+    }
+    memcpy(last, frame, length);
+    lastSize = length;
+    writes++;
+}
+
+static void command(const char *text)
+{
+    output[0] = 0;
+    while (*text) CharQueueAdd(&usb.rxQueue, *text++);
+    CharQueueAdd(&usb.rxQueue, '\r');
+    CLIProcess();
+}
+
+static void expect(const char *text)
+{
+    if (!strstr(output, text)) {
+        fprintf(stderr, "Expected [%s] in [%s]\n", text, output);
+        abort();
+    }
+}
+
+static void injectBT(const uint8_t *payload, size_t length, int corrupt)
+{
+    uint8_t sum = length;
+    unsigned before = acks;
+    CharQueueAdd(&bt.uart.rxQueue, 0xAA);
+    CharQueueAdd(&bt.uart.rxQueue, 0);
+    CharQueueAdd(&bt.uart.rxQueue, length);
+    for (size_t i = 0; i < length; i++) {
+        CharQueueAdd(&bt.uart.rxQueue, payload[i]);
+        sum += payload[i];
+    }
+    CharQueueAdd(&bt.uart.rxQueue, corrupt - sum);
+    BTProcess(&bt);
+    assert(acks == before + (!corrupt && payload[0] != BM83_EVT_COMMAND_ACK));
+}
+#define reply(...) injectBT((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}), 0)
+
+static void injectBus(const uint8_t *data, size_t length)
+{
+    uint8_t checksum = 0;
+    for (size_t i = 0; i < length; i++) {
+        checksum ^= data[i];
+        CharQueueAdd(&ibus.uart.rxQueue, data[i]);
+        IBusProcess(&ibus);
+    }
+    CharQueueAdd(&ibus.uart.rxQueue, checksum);
+    IBusProcess(&ibus);
+}
+#define bus(...) injectBus((uint8_t[]){__VA_ARGS__}, sizeof((uint8_t[]){__VA_ARGS__}))
+
+static void query(unsigned count, uint8_t opcode, uint8_t arg)
+{
+    assert(writes == count && lastSize == 6 && last[3] == opcode && last[4] == arg);
+}
+
+static void versions(void)
+{
+    command("vErSioN");
+    expect("BlueBus Firmware: 1.4.43");
+    expect("Build: E39 CLI1");
+    assert(!writes);
+    command("bt  VerSion");
+    query(1, 8, 1);
+    command("BT VERSION DSP");
+    expect("busy");
+    assert(!strstr(output, "OK"));
+    reply(0, 8, 0); // ACK alone is not data
+    reply(0, 0x29, 1);
+    reply(0x18, 0, 2, 0x10); // another field
+    injectBT((uint8_t[]){0x18, 1, 9, 9}, 4, 1);
+    query(1, 8, 1);
+    reply(0x18, 1, 1, 3);
+    query(2, 8, 3);
+    reply(0x18, 3, 1, 3, 5, 6);
+    query(3, 8, 4);
+    reply(0x18, 4, 1, 4, 4, 0x12);
+    query(4, 8, 0);
+    reply(0x18, 0, 2, 0x10);
+    query(5, 0x32, 0);
+    reply(0x38, 0,1,2,3,4,5,6,7,8,9,10,11,12,13, 1,2,3,4,5,6,7);
+    query(6, 8, 5);
+    reply(0x18, 5, 'S', 'P', 'P');
+    expect("FW: 01.03");
+    expect("DETAIL: 01.03.0506");
+    expect("DSP: 01.04.0412");
+    expect("UART: 02.10");
+    expect("IC: 000102030405060708090A0B0C0D ROM=01.02 segment=03 table=04.05 DSP=06.07");
+    expect("PROJECT: SPP");
+    assert(writes == 6);
+    command("BT VERSION PROJECT");
+    reply(0x18, 5, 0x1B, 0x0D, 0);
+    expect("PROJECT: 1B 0D 00");
+    assert(!strchr(output, 0x1B));
+}
+
+static void failures(void)
+{
+    unsigned before = writes;
+    TimerCurrentMillis = UINT32_MAX - 100;
+    command("BT VERSION ALL");
+    reply(0, 8, 2);
+    expect("FW: rejected");
+    expect("unknown command");
+    query(before + 2, 8, 3);
+    TimerCurrentMillis += 1199;
+    CLIProcess();
+    assert(!strstr(output, "timeout"));
+    TimerCurrentMillis++;
+    CLIProcess();
+    expect("DETAIL: timeout");
+    query(before + 3, 8, 4);
+    reply(0x18, 3, 9, 9, 9, 9); // late
+    query(before + 3, 8, 4);
+    reply(0x18, 4, 1);
+    expect("DSP: unexpected length");
+    reply(0x18);
+    expect("UART: unexpected length");
+    reply(0x38, 1,2,3);
+    expect("IC: unexpected length");
+    reply(0, 8, 1);
+    expect("PROJECT: rejected");
+    command("BT VERSION DETAIL");
+    query(before + 7, 8, 3);
+    reply(0x18, 3, 1, 3, 4, 6);
+    expect("DETAIL: 01.03.0406");
+    assert(writes == before + 7);
+    command("BT VERSION DSP");
+    reply(0x18, 0xFF, 0xFF, 0xFF);
+    expect("DSP: unavailable");
+}
+
+static void unexpectedBoot(void *ctx, uint8_t *data) { assert(0); }
+
+static void status(void)
+{
+    EventRegisterCallback(BT_EVENT_BOOT, &unexpectedBoot, NULL);
+    EventRegisterCallback(BT_EVENT_BOOT_STATUS, &unexpectedBoot, NULL);
+    bt.status = BT_STATUS_CONNECTED;
+    command("BT STATUS");
+    assert(lastSize == 5 && last[3] == 0x0D);
+    reply(0x1E, 2, 0,0,0,0,0,0);
+    expect("Classic: Standby");
+    assert(bt.status == BT_STATUS_CONNECTED);
+    command("BT STATUS");
+    reply(0x1E, 0, 0,0,0,0,0,0);
+    expect("Classic: Off");
+    command("BT STATUS");
+    reply(0x1E, 6, 7,8,1,0,1,0);
+    expect("A2DP=1 AVRCP=1 HFP=1 streaming=1/0");
+    command("BT STATUS");
+    reply(0x1E);
+    expect("unexpected length");
+    command("BT BLE STAT");
+    reply(0x32, 2, 0, 6, 0, 0, 1, 0xf4);
+    reply(0x32, 0, 0, 0);
+    expect("BLE: Standby");
+    assert(bt.bleState == BM83_BLE_OFF);
+    bt.bleState = BM83_BLE_ADVERTISING;
+    command("bt ble stat");
+    reply(0x32, 0, 3, 0);
+    expect("Connected (03), Transparent UART=inactive");
+    assert(bt.bleState == BM83_BLE_CONNECTED);
+    command("bt ble stat");
+    reply(0x32, 0, 3, 1);
+    expect("Transparent UART=active ANCS=inactive");
+    assert(bt.bleState == BM83_BLE_READY);
+    command("bt ble stat");
+    reply(0x32, 0, 3, 3);
+    expect("Transparent UART=active ANCS=active");
+}
+
+static void snapshots(void)
+{
+    unsigned before = writes;
+    command("GET DSP");
+    expect("Default");
+    settings[CONFIG_SETTING_DSP_INPUT_SRC] = CONFIG_SETTING_DSP_INPUT_ANALOG;
+    command("get dsp");
+    expect("Analog");
+    ConfigSetSetting(CONFIG_SETTING_DSP_INPUT_SRC, CONFIG_SETTING_DSP_INPUT_SPDIF);
+    TEL_MUTE_V2 = 1;
+    ibus.cdChangerFunction = IBUS_CDC_FUNC_PLAYING;
+    SPDIF_RST = 0;
+    reply(0x2D, 0);
+    command("GET AUDIO");
+    expect("Digital");
+    expect("CDC=playing");
+    expect("TEL_MUTE=1");
+    expect("S/PDIF=reset");
+    expect("no report");
+    reply(0x2D, 6, 4);
+    command("GET AUDIO");
+    expect("44.1 kHz");
+    assert(TEL_MUTE_V2 == 1 && SPDIF_RST == 0);
+    bus(0x00,3,0xBF,0x72); // too short
+    bus(0x44,4,0xBF,0x74,4);
+    command("GET KEY");
+    expect("GM last unlock: not seen");
+    expect("EWS last report: not seen");
+    TimerCurrentMillis = 1234;
+    bus(0,4,0xBF,0x72,0x23);
+    bus(0,4,0xBF,0x72,0);
+    bus(0,4,0xBF,0x72,0x14);
+    bus(0x44,5,0xBF,0x74,4,3);
+    command("GET KEY");
+    expect("slot=1 raw=23 at 1234 ms");
+    expect("status=04 raw=03 at 1234 ms (slot=3)");
+    bus(0x44,5,0xBF,0x74,0,0xff);
+    command("GET KEY");
+    expect("(no key)");
+    assert(writes == before && ibus.txBufferReadIdx == ibus.txBufferWriteIdx);
+}
+
+int main(void)
+{
+    BOARD_VERSION_STATUS = BOARD_VERSION_TWO;
+    bt.type = BT_BTM_TYPE_BM83;
+    settings[CONFIG_SETTING_LOG_ADDRESS] = 1; // Normal initialized EEPROM, debug logs disabled
+    settings[CONFIG_FIRMWARE_VERSION_MAJOR_ADDRESS] = 1;
+    settings[CONFIG_FIRMWARE_VERSION_MINOR_ADDRESS] = 4;
+    settings[CONFIG_FIRMWARE_VERSION_PATCH_ADDRESS] = 43;
+    CLIInit(&usb, &bt, &ibus);
+    command("HELP");
+    expect("BT VERSION");
+    expect("GET KEY");
+    command("GET");
+    expect("Command not found");
+    command("BT INFO");
+    expect("Command not found");
+    command("BT VERSION INVALID");
+    expect("Usage:");
+    command("BT VERSION DSP EXTRA");
+    expect("Command not found");
+    versions();
+    failures();
+    status();
+    snapshots();
+    bt.type = BT_BTM_TYPE_BC127;
+    command("BT VERSION");
+    assert(lastSize == 8 && !memcmp(last, "VERSION", 7) && last[7] == BC127_MSG_END_CHAR);
+    assert(eepromWrites == 1); // only our explicit ConfigSetSetting in snapshots()
+    puts("USB CLI and BM83 diagnostics passed");
+    return 0;
+}

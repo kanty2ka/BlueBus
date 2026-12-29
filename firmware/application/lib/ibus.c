@@ -207,7 +207,15 @@ static void IBusHandleDSPMessage(IBus_t *ibus, uint8_t *pkt)
  */
 static void IBusHandleEWSMessage(IBus_t *ibus, uint8_t *pkt)
 {
-    // Do nothing for now -- for future use
+    // Broadcast status and slot only. No diagnostic requests to the EWS.
+    if (pkt[IBUS_PKT_CMD] == IBUS_CMD_EWS_IMMOBILISER_STATUS &&
+        pkt[IBUS_PKT_DST] == IBUS_DEVICE_GLO && pkt[IBUS_PKT_LEN] >= 5
+    ) {
+        ibus->lastEWSStatus = pkt[IBUS_PKT_DB1];
+        ibus->lastEWSKey = pkt[IBUS_PKT_DB2];
+        ibus->lastEWSTime = TimerGetMillis();
+        ibus->ewsSeen = 1;
+    }
 }
 
 /**
@@ -223,7 +231,14 @@ static void IBusHandleGMMessage(IBus_t *ibus, uint8_t *pkt)
 {
     if (pkt[IBUS_PKT_CMD] == IBUS_CMD_GM_DOORS_FLAPS_STATUS_RESP) {
         EventTriggerCallback(IBUS_EVENT_DOORS_FLAPS_STATUS_RESPONSE, pkt);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_GM_REMOTE_KEY_ENTRY) {
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_GM_REMOTE_KEY_ENTRY && pkt[IBUS_PKT_LEN] >= 4) {
+        // Button release and locking must not overwrite the last unlock.
+        if (pkt[IBUS_PKT_DST] == IBUS_DEVICE_GLO &&
+            (pkt[IBUS_PKT_DB1] >> 4) == IBUS_GM_REMOTE_KEY_UNLOCK
+        ) {
+            ibus->lastUnlock = pkt[IBUS_PKT_DB1];
+            ibus->lastUnlockTime = TimerGetMillis();
+        }
         EventTriggerCallback(IBUS_EVENT_GM_REMOTE_KEY_ENTRY, pkt);
     } else if (pkt[IBUS_PKT_CMD] == 0xB0) {
         uint8_t err = IBUS_GM_IDENT_ERR;

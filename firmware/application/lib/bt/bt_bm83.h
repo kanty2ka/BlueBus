@@ -174,7 +174,7 @@ extern int8_t BTBM83MicGainTable[];
 #define BM83_CMD_LE_APP_CMD 0x2F
 #define BM83_CMD_DSP_RUNTIME_PROGRAM 0x30
 #define BM83_CMD_READ_VENDOR_STORED_DATA 0x31
-#define BM83_CMD_READ_IC_VERSION_IINFO 0x32
+#define BM83_CMD_READ_IC_VERSION_INFO 0x32
 #define BM83_CMD_READ_BTM_LINK_MODE 0x34
 #define BM83_CMD_CONFIGURE_VENDOR_PARAMETER 0x35
 #define BM83_CMD_MSPK_EXCHANGE_LINK_INFO_CMD 0x37
@@ -223,7 +223,7 @@ extern int8_t BTBM83MicGainTable[];
 #define BM83_BLE_ADVERTISING 2
 #define BM83_BLE_CONNECTED 3
 #define BM83_BLE_READY 4
-#define BM83_BLE_BUILD "E39 BLE1"
+#define BM83_BLE_BUILD "E39 CLI1"
 
 #define BM83_CMD_MMI_ACTION_ACCEPT_CALL 0x04
 #define BM83_CMD_MMI_ACTION_END_CALL 0x06
@@ -442,7 +442,6 @@ void BM83ProcessEventBTMStatus(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventCallStatus(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventCallerID(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventPBAP(BT_t *, uint8_t *, uint16_t);
-void BM83ProcessEventReadLinkStatus(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventReadLinkedDeviceInformation(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventReadPairedDeviceRecord(BT_t *, uint8_t *, uint16_t);
 void BM83ProcessEventReportLinkBackStatus(BT_t *, uint8_t *, uint16_t);
