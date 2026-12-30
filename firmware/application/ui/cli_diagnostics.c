@@ -1,5 +1,7 @@
 /* Read-only diagnostics for the USB console. No requests originate on BLE. */
 #include "cli.h"
+#include <stdio.h>
+#include <string.h>
 #include "../lib/bt/bt_bm83.h"
 #include "../lib/config.h"
 #include "../lib/event.h"
@@ -40,6 +42,8 @@ static const BM83Query_t *pending;
 static uint8_t remaining;
 static uint32_t sentAt;
 static uint8_t codecSeen, codecRate, codecMode;
+static uint8_t midQuery;
+static char midVersion[11];
 
 static void SendQuery(BT_t *bt)
 {
@@ -89,6 +93,20 @@ uint8_t CLIBLEQueryPending(void)
     return pending == &ble;
 }
 
+// A 0/3/4 request is UART/firmware detail/DSP. Return NULL if busy.
+const char *CLIMIDVersion(BT_t *bt, uint8_t argument, uint8_t start)
+{
+    if (start) {
+        if (bt->type != BT_BTM_TYPE_BM83 || pending ||
+            (argument != 0 && argument != 3 && argument != 4)) return NULL;
+        uint8_t index = argument == 0 ? 3 : argument - 2;
+        midQuery = 1;
+        strcpy(midVersion, "...");
+        StartQuery(bt, &versions[index], 1);
+    }
+    return midVersion;
+}
+
 static void FinishQuery(BT_t *bt)
 {
     EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
@@ -105,6 +123,12 @@ static void FinishQuery(BT_t *bt)
 void CLIDiagnosticsProcess(BT_t *bt)
 {
     if (pending != NULL && (uint32_t)(TimerGetMillis() - sentAt) >= QUERY_TIMEOUT_MS) {
+        if (midQuery) {
+            strcpy(midVersion, "--");
+            midQuery = 0;
+            pending = NULL;
+            return;
+        }
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
         CLIWrite("BM83 %s: timeout\r\n", pending->name);
         FinishQuery(bt);
@@ -188,6 +212,24 @@ static void QueryReply(void *ctx, uint8_t *frame)
     uint16_t length = (((uint16_t)frame[1] << 8) | frame[2]) - 1;
     uint8_t event = frame[BM83_OFFSET_EVENT_CODE];
     const uint8_t *d = frame + BM83_OFFSET_EVENT_DATA;
+    if (midQuery) {
+        if (event == BM83_EVT_COMMAND_ACK) {
+            if (length != 2 || d[0] != pending->command || !d[1]) return;
+            strcpy(midVersion, "--");
+        } else {
+            if (event != pending->event || length != pending->length ||
+                d[0] != pending->argument) return;
+            if (length == 5) {
+                snprintf(midVersion, sizeof(midVersion), "%02X.%02X.%02X%02X",
+                    d[1], d[2], d[3], d[4]);
+            } else {
+                snprintf(midVersion, sizeof(midVersion), "%02X.%02X", d[1], d[2]);
+            }
+        }
+        pending = NULL;
+        midQuery = 0;
+        return;
+    }
     if (event == BM83_EVT_COMMAND_ACK) {
         static const char *const errors[] = {
             "OK", "disallowed", "unknown command", "invalid parameter", "busy", "memory full"
@@ -241,6 +283,7 @@ static void RecordCodec(void *ctx, uint8_t *data)
 void CLIDiagnosticsInit(BT_t *bt)
 {
     pending = NULL;
+    midQuery = 0;
     codecSeen = 0;
     if (bt->type == BT_BTM_TYPE_BM83) {
         CLIMBAInit(bt);

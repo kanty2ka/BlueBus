@@ -15,7 +15,10 @@ while IFS= read -r source; do
     obj="$out/${source//\//_}.o"
     objects+=("$obj")
     if [[ $source == *.c ]]; then
-        xc16-gcc "${target[@]}" -c "${model[@]}" -O1 -Wall -Wcast-align -Werror -o "$obj" "$source"
+        # Leave the single 32 KiB auto-PSV page for the existing locales.
+        extra=()
+        if [[ $source == ui/mid_menu.c ]]; then extra+=(-mconst-in-data); fi
+        xc16-gcc "${target[@]}" -c "${model[@]}" "${extra[@]}" -O1 -Wall -Wcast-align -Werror -o "$obj" "$source"
     else
         xc16-gcc "${target[@]}" -c -o "$obj" "$source"
     fi

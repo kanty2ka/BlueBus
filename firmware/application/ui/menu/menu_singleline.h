@@ -84,6 +84,7 @@ void MenuSingleLineIBusSpeedUpdate(void *, uint8_t *);
 void MenuSingleLineOBC(MenuSingleLineContext_t *);
 void MenuSingleLineSetUIView(MenuSingleLineContext_t *, uint8_t);
 void MenuSingleLineSettings(MenuSingleLineContext_t *);
+uint8_t MenuSingleLineSettingRead(uint8_t);
 void MenuSingleLineSettingsEditSave(MenuSingleLineContext_t *);
 void MenuSingleLineSettingsScroll(MenuSingleLineContext_t *, uint8_t);
 void MenuSingleLineSettingsNextSetting(MenuSingleLineContext_t *, uint8_t);

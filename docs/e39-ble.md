@@ -1,5 +1,7 @@
 # BlueBus im E39 – BLE-Test 1
 
+> Für [E39 CLI5](e39-mid.md) gelten neue MID-Tasten. Der Weg zum Abgleich ist **Info → Sync → Ja**. BLE liegt unter **Menu → BT + Tel → BLE**. Die folgenden Downloads und MID-Tasten beziehen sich auf die ältere Version.
+
 Die folgende Anleitung beschreibt die Datei BLE1. Die neuere [CLI4-Firmware mit PuTTY-Menü](e39-cli.md) unterstützt dieselben BLE-Testanfragen. Bei `VERSION` lautet ihre Build-Kennung `E39 CLI4`. Beende vorher einen laufenden MBA-Test mit `BT BLE MBA OFF`. Mit **Q** wechselst du aus dem Menü zur Kommandozeile.
 
 Diese Testfirmware basiert auf **1.4.43** im Branch `e39-mid-dsp`. Sie nutzt den BM83 in BlueBus-Hardwareversion 2. Der erste Test funktioniert am Schreibtisch mit USB und nRF Connect. Für die MID-Taste und das Abschalten über die Zündung brauchst du später das Auto.

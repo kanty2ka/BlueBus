@@ -415,18 +415,28 @@ static void IBusHandleIKEMessage(IBus_t *ibus, uint8_t *pkt)
             if (ignitionStatus == IBUS_IGNITION_OFF) {
                 ibus->coolantTemperature = IBUS_TEMP_UNSET;
                 ibus->oilTemperature = IBUS_TEMP_UNSET;
+                ibus->speedKnown = 0;
+                ibus->batteryVoltage = 0;
+                ibus->checkControl = 0;
             }
         }
+    } else if (pkt[IBUS_PKT_CMD] == 0x57 && pkt[IBUS_PKT_DST] == IBUS_DEVICE_LOC &&
+        pkt[IBUS_PKT_LEN] == 4 && pkt[IBUS_PKT_DB1] == 0x02) {
+        // E39 high IKE, observed 80 04 FF 57 02 2E. Do not send a BC key.
+        EventTriggerCallback(IBUS_EVENT_IKE_BC_KEY, pkt);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SENSOR_RESP) {
         ibus->gearPosition = pkt[IBUS_PKT_DB2] >> 4;
         uint8_t valueType = IBUS_SENSOR_VALUE_GEAR_POS;
         EventTriggerCallback(IBUS_EVENT_SENSOR_VALUE_UPDATE, &valueType);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_RESP_VEHICLE_CONFIG) {
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_RESP_VEHICLE_CONFIG && pkt[IBUS_PKT_LEN] >= 5) {
         ibus->vehicleType = IBusGetVehicleType(pkt);
         EventTriggerCallback(IBUS_EVENT_IKE_VEHICLE_CONFIG, pkt);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_SPEED_RPM_UPDATE && pkt[IBUS_PKT_LEN] >= 4) {
         // Available even on FM, independently of the active menu.
         ibus->vehicleMoving = pkt[IBUS_PKT_DB1] != 0;
+        ibus->speedKnown = 1;
+        ibus->speedKmh = (uint16_t)pkt[IBUS_PKT_DB1] * 2;
+        ibus->speedLastUpdate = TimerGetMillis();
         EventTriggerCallback(IBUS_EVENT_IKE_SPEED_RPM_UPDATE, pkt);
     } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_TEMP_UPDATE && pkt[IBUS_PKT_LEN] >= 5) {
         // Signed degrees Celsius. 0x7F introduces the extension byte.
@@ -577,6 +587,7 @@ static void IBusHandleLCMMessage(IBus_t *ibus, uint8_t *pkt)
         // LME38 has unique status. It's shorter, and different mapping.
         ibus->lmDimmerVoltage = pkt[IBUS_LME38_IO_DIMMER_OFFSET];
         uint8_t batteryVoltage = (uint8_t)((pkt[IBUS_LME38_IO_BATTERY_VOLTAGE_OFFSET] * 100) / IBUS_LM_BATTERY_SCALE_DEFAULT);
+        ibus->voltageLastUpdate = TimerGetMillis();
         if (batteryVoltage != ibus->batteryVoltage) {
             ibus->batteryVoltage = batteryVoltage;
             uint8_t valueType = IBUS_SENSOR_VALUE_BATTERY_VOLTAGE;
@@ -601,6 +612,7 @@ static void IBusHandleLCMMessage(IBus_t *ibus, uint8_t *pkt)
         ibus->lmPhotoVoltage = pkt[IBUS_LM_IO_PHOTO_OFFSET];
         // Battery Voltage
         uint8_t batteryVoltage = (uint8_t)((pkt[IBUS_PKT_DB10] * 100) / IBUS_LM_BATTERY_SCALE_DEFAULT);
+        ibus->voltageLastUpdate = TimerGetMillis();
         if (batteryVoltage != ibus->batteryVoltage) {
             ibus->batteryVoltage = batteryVoltage;
             uint8_t valueType  = IBUS_SENSOR_VALUE_BATTERY_VOLTAGE;
@@ -748,25 +760,25 @@ static void IBusHandlePDCMessage(IBus_t *ibus, uint8_t *pkt)
         // If we see this message, PDC is active
         ibus->pdc.status = IBUS_PDC_STATUS_ACTIVE;
         EventTriggerCallback(IBUS_EVENT_PDC_STATUS, pkt);
-    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_PDC_SENSOR_RESPONSE) {
-        uint8_t chkSum = pkt[pkt[IBUS_PKT_LEN] + 1];
-        uint8_t isUpdated = chkSum != ibus->pdc.checksum;
-        memset(&ibus->pdc, 0, sizeof(IBUSPDCStatus_t));
-        // Ensure PDC is active -- first bit of the tenth data byte of the packet
-        if ((pkt[13] & 0x1) == 1) {
-            ibus->pdc.status = IBUS_PDC_STATUS_ACTIVE;
-        } else {
-            ibus->pdc.status = IBUS_PDC_STATUS_INACTIVE;
-        }
-        ibus->pdc.isUpdated = isUpdated;
-        ibus->pdc.frontLeft = pkt[IBUS_PKT_DB6];
-        ibus->pdc.frontCenterLeft = pkt[11];
-        ibus->pdc.frontCenterRight = pkt[12];
-        ibus->pdc.frontRight = pkt[10];
-        ibus->pdc.rearLeft = pkt[IBUS_PKT_DB2];
-        ibus->pdc.rearCenterLeft = pkt[IBUS_PKT_DB4];
-        ibus->pdc.rearCenterRight = pkt[IBUS_PKT_DB5];
-        ibus->pdc.rearRight = pkt[IBUS_PKT_DB3];
+    } else if (pkt[IBUS_PKT_CMD] == IBUS_CMD_PDC_SENSOR_RESPONSE && pkt[IBUS_PKT_LEN] >= 13) {
+        // A status telegram alone contains no distances. Different sensor
+        // readings can also share the same XOR checksum.
+        IBUSPDCStatus_t *p = &ibus->pdc;
+        p->status = pkt[IBUS_PKT_DB10] & 1;
+        p->isUpdated = !p->valid || !p->status ||
+            p->frontLeft != pkt[IBUS_PKT_DB6] || p->frontCenterLeft != pkt[11] ||
+            p->frontCenterRight != pkt[12] || p->frontRight != pkt[10] ||
+            p->rearLeft != pkt[IBUS_PKT_DB2] || p->rearCenterLeft != pkt[IBUS_PKT_DB4] ||
+            p->rearCenterRight != pkt[IBUS_PKT_DB5] || p->rearRight != pkt[IBUS_PKT_DB3];
+        p->valid = p->status;
+        p->frontLeft = pkt[IBUS_PKT_DB6];
+        p->frontCenterLeft = pkt[11];
+        p->frontCenterRight = pkt[12];
+        p->frontRight = pkt[10];
+        p->rearLeft = pkt[IBUS_PKT_DB2];
+        p->rearCenterLeft = pkt[IBUS_PKT_DB4];
+        p->rearCenterRight = pkt[IBUS_PKT_DB5];
+        p->rearRight = pkt[IBUS_PKT_DB3];
 
         LogDebug(
             LOG_SOURCE_IBUS,
@@ -780,7 +792,6 @@ static void IBusHandlePDCMessage(IBus_t *ibus, uint8_t *pkt)
             ibus->pdc.rearCenterRight,
             ibus->pdc.rearRight
         );
-        ibus->pdc.checksum = chkSum;
         EventTriggerCallback(IBUS_EVENT_PDC_SENSOR_UPDATE, pkt);
     }
 }
@@ -1053,6 +1064,13 @@ void IBusProcess(IBus_t *ibus)
                 LogDebugByteArray(LOG_SOURCE_IBUS, pkt, msgLength, suffix, "DEBUG: IBus: RX[%d]", msgLength);
                 if (IBusValidateChecksum(pkt) == 1) {
                     uint8_t srcSystem = pkt[IBUS_PKT_SRC];
+                    // Yield the TEL overlay to visible Check Control writes.
+                    // Warnings generated inside the cluster are not visible here.
+                    if (pkt[IBUS_PKT_DST] == IBUS_DEVICE_IKE &&
+                        pkt[IBUS_PKT_CMD] == IBUS_CMD_IKE_CCM_WRITE_TEXT &&
+                        pkt[IBUS_PKT_LEN] >= 4) {
+                        ibus->checkControl = pkt[IBUS_PKT_DB1] != IBUS_DATA_IKE_CCM_WRITE_CLEAR_TEXT;
+                    }
                     if (srcSystem == IBUS_DEVICE_BLUEBUS &&
                         pkt[IBUS_PKT_DST] == IBUS_DEVICE_LOC
                     ) {

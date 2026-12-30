@@ -100,6 +100,7 @@
         <itemPath>ui/cli_mba.c</itemPath>
         <itemPath>ui/cli_menu.c</itemPath>
         <itemPath>ui/mid.c</itemPath>
+        <itemPath>ui/mid_menu.c</itemPath>
       </logicalFolder>
       <itemPath>main.c</itemPath>
       <itemPath>handler.c</itemPath>
@@ -915,6 +916,11 @@
                   value="Press to select which tool pack to use"/>
         <property key="voltagevalue" value="3.3"/>
       </pk4hybrid>
+      <item path="ui/mid_menu.c" ex="false" overriding="true">
+        <C30>
+          <property key="const-model" value="const-in-data"/>
+        </C30>
+      </item>
     </conf>
   </confs>
 </configurationDescriptor>

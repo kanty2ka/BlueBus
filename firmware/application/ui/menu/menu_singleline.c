@@ -319,6 +319,14 @@ void MenuSingleLineSettings(MenuSingleLineContext_t *context)
     context->settingMode = MENU_SINGLELINE_SETTING_MODE_SCROLL_SETTINGS;
 }
 
+uint8_t MenuSingleLineSettingRead(uint8_t index)
+{
+    if (index == MENU_SINGLELINE_SETTING_IDX_COMFORT_LOCKS) return ConfigGetComfortLock();
+    if (index == MENU_SINGLELINE_SETTING_IDX_COMFORT_UNLOCK) return ConfigGetComfortUnlock();
+    if (index >= sizeof(SETTINGS_TO_CONFIG_MAP)) return 0;
+    return ConfigGetSetting(SETTINGS_TO_CONFIG_MAP[index]);
+}
+
 /**
  * MenuSingleLineSettingsEditSave()
  *     Description:
@@ -419,7 +427,7 @@ void MenuSingleLineSettingsEditSave(MenuSingleLineContext_t *context)
                 uint8_t micPreamp = ConfigGetSetting(CONFIG_SETTING_MIC_PREAMP);
                 BC127CommandSetMicGain(
                     context->bt,
-                    micGain,
+                    context->settingValue,
                     micBias,
                     micPreamp
                 );
@@ -455,7 +463,7 @@ void MenuSingleLineSettingsEditSave(MenuSingleLineContext_t *context)
                     } else {
                         BM83CommandDisconnect(context->bt, BM83_CMD_DISCONNECT_PARAM_HF);
                     }
-                } else {
+                } else if (context->bt->activeDevice.deviceIndex < BT_MAX_PAIRINGS) {
                     BTPairedDevice_t *device = &context->bt->pairedDevices[
                         context->bt->activeDevice.deviceIndex
                     ];
@@ -473,7 +481,9 @@ void MenuSingleLineSettingsEditSave(MenuSingleLineContext_t *context)
                 }
             }
         }
-        MenuSingleLineSettingsNextSetting(context, context->settingIdx);
+        if (context->uiMode != CONFIG_UI_MID) {
+            MenuSingleLineSettingsNextSetting(context, context->settingIdx);
+        }
     }
 }
 

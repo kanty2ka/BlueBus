@@ -980,7 +980,11 @@ void HandlerIBusIKEIgnitionStatus(void *ctx, uint8_t *pkt)
             // Unlock the vehicle
             if (ConfigGetComfortUnlock() == CONFIG_SETTING_COMFORT_UNLOCK_POS_1) {
                 if (context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53) {
-                    IBusCommandGMDoorCenterLockButton(context->ibus);
+                    // This is a toggle. Mirroring the position-0 guard avoids
+                    // locking an already unlocked E39 on the way back to KL R.
+                    if (context->gmState.doorsLocked == 1) {
+                        IBusCommandGMDoorCenterLockButton(context->ibus);
+                    }
                 } else if (
                     context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E46 ||
                     context->ibus->vehicleType == IBUS_VEHICLE_TYPE_E8X
@@ -1207,6 +1211,14 @@ void HandlerIBusIKEVehicleConfig(void *ctx, uint8_t *pkt)
     uint8_t detectedVehicleType = IBusGetVehicleType(pkt);
     if (detectedVehicleType == 0xFF) {
         LogError("Handler: Unknown Vehicle Detected");
+    }
+    // High and low E39 clusters have the same vehicle family. Refresh a
+    // stale cluster flag even when the vehicle family is already stored.
+    if (detectedVehicleType == ConfigGetVehicleType() &&
+        detectedVehicleType == IBUS_VEHICLE_TYPE_E38_E39_E52_E53 &&
+        (rawVehicleType == 0x00 || rawVehicleType == 0x02)) {
+        uint8_t ike = rawVehicleType == 0x00 ? IBUS_IKE_TYPE_HIGH : IBUS_IKE_TYPE_LOW;
+        if (ConfigGetIKEType() != ike) ConfigSetIKEType(ike);
     }
     if (detectedVehicleType != ConfigGetVehicleType() &&
         detectedVehicleType != 0xFF
@@ -1704,26 +1716,20 @@ void HandlerIBusPDCSensorUpdate(void *ctx, uint8_t *pkt)
     HandlerContext_t *context = (HandlerContext_t *) ctx;
     context->pdcInactivityTicks = 0;
     uint8_t pdcConfig = ConfigGetSetting(CONFIG_SETTING_VISUAL_PDC);
-    if (pdcConfig == CONFIG_SETTING_OFF) {
+    IBUSPDCStatus_t *pdc = &context->ibus->pdc;
+    if (!context->pdcActive || !pdc->valid) {
+        EventTriggerCallback(IBUS_EVENT_PDC_TEXT, NULL);
+        if (pdc->clusterShown) {
+            if (ConfigGetIKEType() == IBUS_IKE_TYPE_LOW)
+                IBusCommandIKENumbericDisplayClear(context->ibus);
+            else IBusCommandTELIKEDisplayClear(context->ibus);
+            pdc->clusterShown = 0;
+        }
+        pdc->valid = 0;
         return;
     }
-
-    if (context->pdcActive == 0) {
-        if (
-            pdcConfig == CONFIG_SETTING_PDC_CLUSTER ||
-            pdcConfig == CONFIG_SETTING_PDC_BOTH
-        ) {
-            if (ConfigGetIKEType() == IBUS_IKE_TYPE_LOW) {
-                IBusCommandIKENumbericDisplayClear(context->ibus);
-            } else {
-                IBusCommandTELIKEDisplayClear(context->ibus);
-            }
-        }
-    } else {
-        if (context->ibus->pdc.isUpdated == 0) {
-            // Nothing changed, so no need to update the display
-            return;
-        }
+    if (pdcConfig == CONFIG_SETTING_OFF) return;
+    if (pdc->isUpdated || (!pdc->clusterShown && (pdcConfig & CONFIG_SETTING_PDC_CLUSTER))) {
         uint8_t frontValues[4] = {
             context->ibus->pdc.frontLeft,
             context->ibus->pdc.frontCenterLeft,
@@ -1749,7 +1755,8 @@ void HandlerIBusPDCSensorUpdate(void *ctx, uint8_t *pkt)
             rearMin = 0;
         }
 
-        if (pdcConfig == CONFIG_SETTING_PDC_CLUSTER || pdcConfig == CONFIG_SETTING_PDC_BOTH) {
+        if (pdcConfig == CONFIG_SETTING_PDC_CLUSTER || pdcConfig == CONFIG_SETTING_PDC_BOTH ||
+            pdcConfig == CONFIG_SETTING_PDC_RADIO) {
             // Handle Imperial Units
             uint8_t units = ConfigGetDistUnit();
             if (units != 0) {
@@ -1764,7 +1771,9 @@ void HandlerIBusPDCSensorUpdate(void *ctx, uint8_t *pkt)
                     rearValues[i] = UtilsConvertCmToIn(rearValues[i]);
                 }
             }
-            if (ConfigGetIKEType() == IBUS_IKE_TYPE_LOW) {
+            uint8_t low = ConfigGetIKEType() == IBUS_IKE_TYPE_LOW;
+            if (low && pdcConfig != CONFIG_SETTING_PDC_RADIO) {
+                pdc->clusterShown = 1;
                 if (pdcNoObstacle) {
                     IBusCommandIKENumbericDisplayClear(context->ibus);
                 } else if (minimum <= 99) {
@@ -1780,7 +1789,8 @@ void HandlerIBusPDCSensorUpdate(void *ctx, uint8_t *pkt)
                         IBUS_DATA_IKE_NUMERIC_X10
                     );
                 }
-            } else {
+            }
+            if (!low || pdcConfig != CONFIG_SETTING_PDC_CLUSTER) {
                 char pdcValues[21] = {0};
                 char minStr[3] = {0};
                 char valStrLL[3] = {0};
@@ -1822,7 +1832,13 @@ void HandlerIBusPDCSensorUpdate(void *ctx, uint8_t *pkt)
                         (units == 0) ? "cm" : "in"
                     );
                 }
-                IBusCommandTELIKEDisplayWrite(context->ibus, pdcValues);
+                if (!low && pdcConfig != CONFIG_SETTING_PDC_RADIO && !context->ibus->checkControl) {
+                    IBusCommandTELIKEDisplayWrite(context->ibus, pdcValues);
+                    pdc->clusterShown = 1;
+                }
+                if (pdcConfig != CONFIG_SETTING_PDC_CLUSTER) {
+                    EventTriggerCallback(IBUS_EVENT_PDC_TEXT, (uint8_t *)pdcValues);
+                }
             }
         }
     }
@@ -1852,6 +1868,7 @@ void HandlerIBusPDCStatus(void *ctx, uint8_t *pkt)
             HandlerSetVolume(context, HANDLER_VOLUME_DIRECTION_DOWN);
         }
         context->pdcActive = 1;
+        context->ibus->parkingActive = 1;
         IBusCommandPDCGetSensorStatus(context->ibus);
         TimerRegisterScheduledTask(
             &HandlerTimerIBusPDCDistance,
@@ -1986,6 +2003,7 @@ void HandlerIBusSensorValueUpdate(void *ctx, uint8_t *type)
             ConfigGetSetting(CONFIG_SETTING_VISUAL_PDC) != CONFIG_SETTING_OFF
         ) {
             context->pdcActive = 1;
+            context->ibus->parkingActive = 1;
             IBusCommandPDCGetSensorStatus(context->ibus);
             TimerRegisterScheduledTask(
                 &HandlerTimerIBusPDCDistance,
@@ -2322,6 +2340,7 @@ void HandlerTimerIBusPDCDistance(void *ctx)
         TimerUnregisterScheduledTask(&HandlerTimerIBusPDCDistance);
         if (context->pdcActive == 1) {
             context->pdcActive = 0;
+            context->ibus->parkingActive = 0;
             HandlerIBusPDCSensorUpdate(ctx, 0);
         }
         if (

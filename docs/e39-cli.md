@@ -1,5 +1,7 @@
 # BlueBus im E39 – PuTTY-Menü und USB-Diagnose mit CLI4
 
+> Für [E39 CLI5](e39-mid.md) gelten neue MID-Tasten. Der Weg zum Abgleich ist **Info → Sync → Ja**. BLE liegt unter **Menu → BT + Tel → BLE**. Die folgenden Downloads und MID-Tasten beziehen sich auf die ältere Version.
+
 **1.4.43 E39 CLI4** enthält ein deutschsprachiges Menü für die serielle USB-Konsole. Die acht Bereiche lassen sich mit einzelnen Tasten bedienen. CLI4 behebt außerdem einen Fehler beim Abschalten des MBA-Tests, der bei einer fehlenden Bestätigung des BM83 auftrat.
 
 Die HEX-Datei aktualisiert die BlueBus-Anwendung auf dem PIC24. BM83-Firmware und USB-Bootloader bleiben unverändert. Der MBA-Test ist beim Start aus. Im normalen BLE-Modus bleiben die vier [Testanfragen](e39-ble.md) verfügbar. Über BLE meldet `VERSION` jetzt `1.4.43 E39 CLI4`. Das Menü ist nur über USB zugänglich.

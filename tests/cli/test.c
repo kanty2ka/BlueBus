@@ -18,7 +18,7 @@ static UART_t usb;
 static BT_t bt;
 static IBus_t ibus;
 static char output[8192];
-static uint8_t last[64], settings[256];
+static uint8_t last[64], settings[2048];
 static unsigned eepromWrites, writes, acks, lastSize, syncs;
 static unsigned stopAdvertising, disconnectBLE;
 
@@ -119,7 +119,7 @@ static void versions(void)
 {
     command("vErSioN");
     expect("BlueBus Firmware: 1.4.43");
-    expect("Build: E39 CLI4");
+    expect("Build: E39 CLI5");
     assert(!writes);
     command("bt  VerSion");
     query(1, 8, 1);
@@ -786,13 +786,13 @@ static void consoleMenu(void)
     CLITimerTerminalReady(NULL);
     pumpMenu();
     expect("Hauptmenue");
-    expect("E39 CLI4");
+    expect("E39 CLI5");
     expect("Audio und DSP");
     expect("\033[92mverbunden");
     assert(CLIMenuActive());
     keys("1");
     keys("1");
-    expect("Build: E39 CLI4");
+    expect("Build: E39 CLI5");
     keys("04");
     expect("DSP Digital");
     keys("1");
@@ -923,7 +923,7 @@ static void consoleMenu(void)
     keys("MENU\r");
     assert(CLIMenuActive());
     keys("VERSION\r");
-    expect("Build: E39 CLI4");
+    expect("Build: E39 CLI5");
     assert(!CLIMenuActive());
     keys("MENU\r");
     // Check the updater's preamble and word without actually rebooting.
@@ -944,6 +944,8 @@ static void consoleMenu(void)
     CLITimerTerminalReady(NULL);
     assert(!CLIMenuActive()); // no takeover of an early text session
 }
+
+#include "mid_tests.h"
 
 int main(void)
 {
@@ -982,5 +984,6 @@ int main(void)
     command("BT VERSION");
     assert(lastSize == 8 && !memcmp(last, "VERSION", 7) && last[7] == BC127_MSG_END_CHAR);
     puts("USB CLI, PuTTY menu and BM83 diagnostics passed");
+    midTests();
     return 0;
 }

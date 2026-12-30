@@ -666,6 +666,8 @@
 #define IBUS_EVENT_ZKE_DIAG_ACK 81
 #define IBUS_EVENT_GM_REMOTE_KEY_ENTRY 82
 #define IBUS_EVENT_SDRS_UI_STATE 83
+#define IBUS_EVENT_IKE_BC_KEY 84
+#define IBUS_EVENT_PDC_TEXT 85
 
 // Configuration and protocol definitions
 // Src Len Dest Cmd Data[42 Byte Max] XOR
@@ -717,6 +719,8 @@ typedef struct IBusModuleStatus_t {
 typedef struct IBUSPDCStatus_t {
     uint8_t status: 1;
     uint8_t isUpdated: 1;
+    uint8_t valid: 1;
+    uint8_t clusterShown: 1;
     uint8_t frontLeft;
     uint8_t frontCenterLeft;
     uint8_t frontCenterRight;
@@ -725,7 +729,6 @@ typedef struct IBUSPDCStatus_t {
     uint8_t rearCenterLeft;
     uint8_t rearCenterRight;
     uint8_t rearRight;
-    uint8_t checksum;
 } IBUSPDCStatus_t;
 
 typedef struct IBusDateTime_t {
@@ -770,6 +773,12 @@ typedef struct IBus_t {
     uint8_t gtVersion;
     uint8_t ignitionStatus: 4;
     uint8_t vehicleMoving: 1;
+    uint8_t speedKnown: 1;
+    uint8_t checkControl: 1;
+    uint8_t parkingActive: 1;
+    uint16_t speedKmh;
+    uint32_t speedLastUpdate;
+    uint32_t voltageLastUpdate;
     uint8_t lmDimmerVoltage;
     uint8_t lmLoadFrontVoltage;
     uint8_t lmLoadRearVoltage;
