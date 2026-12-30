@@ -65,6 +65,7 @@ uint8_t CLIQueryBM83Version(BT_t *, const char *);
 // Share the UART query queue without writing MID responses to PuTTY.
 const char *CLIMIDVersion(BT_t *, uint8_t, uint8_t);
 uint8_t CLIQueryBM83Status(BT_t *, uint8_t);
+uint8_t CLIVoiceTest(const CLI_t *);
 void CLIShowAudio(const CLI_t *, uint8_t);
 const char *CLILastCodecRate(void);
 void CLIShowKey(const IBus_t *);

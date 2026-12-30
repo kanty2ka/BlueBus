@@ -100,6 +100,7 @@ int main(void)
     command("BT BLE MBA CONNECT", NULL);
     command("AUDIO SYNC", NULL);
     command("AUDIO SYNC OK", NULL);
+    command("BT VOICE TEST", NULL);
     command("BT VERSION", NULL);
     command("GET AUDIO", NULL);
     command("GET KEY", NULL);

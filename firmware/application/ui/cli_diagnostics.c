@@ -1,5 +1,6 @@
-/* Read-only diagnostics for the USB console. No requests originate on BLE. */
+/* USB console diagnostics. No requests originate on BLE. */
 #include "cli.h"
+#include "action_guard.h"
 #include <stdio.h>
 #include <string.h>
 #include "../lib/bt/bt_bm83.h"
@@ -44,6 +45,30 @@ static uint32_t sentAt;
 static uint8_t codecSeen, codecRate, codecMode;
 static uint8_t midQuery;
 static char midVersion[11];
+
+// Audio UART v2.06, 5.1.45 and 7.37. The optional TTS status has no
+// command ID. Observe it briefly without occupying the normal query slot.
+#define VOICE_WAIT_ACK 1
+#define VOICE_WAIT_STATUS 2
+#define VOICE_WINDOW_MS 3000
+static uint8_t voiceWaiting;
+static uint32_t voiceSentAt;
+
+uint8_t CLIVoiceTest(const CLI_t *cli)
+{
+    const char *blocked = UIDeviceActionBlocked(cli->bt, cli->ibus);
+    if (blocked || voiceWaiting) {
+        CLIWrite("BM83 VOICE: %s\r\n", blocked ? blocked : "test pending");
+        return CLI_ERROR_REPORTED;
+    }
+    // Select stored source (01), Connected (07). Leave the language alone.
+    uint8_t cmd[] = {BM83_CMD_VOICE_PROMPT_IND, 0x01, 0x07};
+    voiceWaiting = VOICE_WAIT_ACK | VOICE_WAIT_STATUS;
+    voiceSentAt = TimerGetMillis();
+    BM83SendCommand(cli->bt, cmd, sizeof(cmd));
+    CLIWrite("BM83 VOICE: sent 33 01 07 (Connected)\r\n");
+    return CLI_REPLY_SENT;
+}
 
 static void SendQuery(BT_t *bt)
 {
@@ -122,6 +147,13 @@ static void FinishQuery(BT_t *bt)
 // I-Bus traffic or prevent handling the next Bluetooth event.
 void CLIDiagnosticsProcess(BT_t *bt)
 {
+    if (voiceWaiting && (uint32_t)(TimerGetMillis() - voiceSentAt) >= VOICE_WINDOW_MS) {
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        CLIWrite("BM83 VOICE: %s\r\n", (voiceWaiting & VOICE_WAIT_ACK) ?
+            "ACK 0x33 timeout" : "no 0x2A (optional)");
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
+        voiceWaiting = 0;
+    }
     if (pending != NULL && (uint32_t)(TimerGetMillis() - sentAt) >= QUERY_TIMEOUT_MS) {
         if (midQuery) {
             strcpy(midVersion, "--");
@@ -205,13 +237,38 @@ static void ShowReply(const uint8_t *d, uint16_t length)
 
 static void QueryReply(void *ctx, uint8_t *frame)
 {
-    if (pending == NULL) {
+    static const char *const errors[] = {
+        "OK", "disallowed", "unknown command", "invalid parameter", "busy", "memory full"
+    };
+    if (pending == NULL && !voiceWaiting) {
         return;
     }
     // BM83Process has checked the UART header, full frame length and checksum.
     uint16_t length = (((uint16_t)frame[1] << 8) | frame[2]) - 1;
     uint8_t event = frame[BM83_OFFSET_EVENT_CODE];
     const uint8_t *d = frame + BM83_OFFSET_EVENT_DATA;
+    if ((voiceWaiting & VOICE_WAIT_ACK) && event == BM83_EVT_COMMAND_ACK &&
+        length == 2 && d[0] == BM83_CMD_VOICE_PROMPT_IND) {
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        CLIWrite("BM83 VOICE: ACK 0x33 = 0x%02X (%s)\r\n", d[1],
+            d[1] < 6 ? errors[d[1]] : "unknown status");
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
+        voiceWaiting = d[1] ? 0 : (voiceWaiting & VOICE_WAIT_STATUS);
+        return;
+    }
+    if ((voiceWaiting & VOICE_WAIT_STATUS) && event == BM83_EVT_REPORT_VOICE_PROMPT_STATUS) {
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        if (length == 2) {
+            CLIWrite("BM83 VOICE: status 0x2A = 0x%02X (%s), reserved=0x%02X\r\n",
+                d[0], d[0] == 1 ? "Ready" : "reserved", d[1]);
+            voiceWaiting &= VOICE_WAIT_ACK;
+        } else {
+            CLIWrite("BM83 VOICE: 0x2A unexpected length %u\r\n", length);
+        }
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
+        return;
+    }
+    if (pending == NULL) return;
     if (midQuery) {
         if (event == BM83_EVT_COMMAND_ACK) {
             if (length != 2 || d[0] != pending->command || !d[1]) return;
@@ -231,9 +288,6 @@ static void QueryReply(void *ctx, uint8_t *frame)
         return;
     }
     if (event == BM83_EVT_COMMAND_ACK) {
-        static const char *const errors[] = {
-            "OK", "disallowed", "unknown command", "invalid parameter", "busy", "memory full"
-        };
         if (length != 2 || d[0] != pending->command || d[1] == 0) {
             return; // A successful ACK is not the requested data.
         }
@@ -282,6 +336,7 @@ static void RecordCodec(void *ctx, uint8_t *data)
 
 void CLIDiagnosticsInit(BT_t *bt)
 {
+    voiceWaiting = 0;
     pending = NULL;
     midQuery = 0;
     codecSeen = 0;

@@ -63,6 +63,10 @@ BlueBus is compatible with BMW vehicles using the I-Bus architecture:
 
 ### E39 CLI5 test firmware
 
+The optional [VOICE1 test build and instructions](docs/e39-voice.md)
+add `BT VOICE TEST` to the USB console for BM83 UART 2.06. It requests
+the stored “Connected” prompt once. Speaker output still needs a car test.
+
 [Download the PIC24 application](releases/firmware/bluebus_1_4_43_e39_cli5.hex)
 with **Download raw file**. See the [German guide to CLI5](docs/e39-mid.md)
 for USB installation, rollback, safety notes and a parked-car test.

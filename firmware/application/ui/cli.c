@@ -805,6 +805,11 @@ void CLIProcess()
                     }
                 } else if (cli.bt->type == BT_BTM_TYPE_BC127) {
                     CLICommandBTBC127(msgBuf, &cmdSuccess, delimCount);
+                } else if (UtilsStricmp(msgBuf[1], "VOICE") == 0) {
+                    // Only a complete, explicitly typed USB command may play audio.
+                    cmdSuccess = !menuCommand && cli.bt->type == BT_BTM_TYPE_BM83 &&
+                        i == 3 && !UtilsStricmp(msgBuf[2], "TEST") &&
+                        strlen(msg) + 1 == messageLength ? CLIVoiceTest(&cli) : 0;
                 } else {
                     CLICommandBTBM83(msgBuf, &cmdSuccess, i);
                 }
@@ -1249,7 +1254,7 @@ void CLIProcess()
                 char version[9] = {0};
                 ConfigGetFirmwareVersionString(version);
                 CLIWrite("BlueBus Firmware: %s\r\n", version);
-                CLIWrite("Build: " BM83_BLE_BUILD "\r\n");
+                CLIWrite("Build: " BM83_BLE_BUILD " VOICE1\r\n");
                 CLIWrite("Serial Number: %u\r\n", ConfigGetSerialNumber());
                 CLIWrite("Build Date: %d/%d\r\n", ConfigGetBuildWeek(), ConfigGetBuildYear());
                 CLIWrite("Hardware Revision: %d\r\n", BOARD_VERSION_STATUS + 1);
@@ -1270,6 +1275,7 @@ void CLIProcess()
                         "  BT PAIR    BT CONN    BT PLAY    BT PAUSE    BT RESTORE (reset)\r\n"
                         "  BT BLE CONN/OFF/STAT    BT BLE ADVR/ANCS/GATT\r\n"
                         "  BT BLE MBA ON/CONNECT/OFF/STAT - scan / connectable / restore / status\r\n");
+                    CLIWrite("  BT VOICE TEST - request Connected once (lower volume first)\r\n");
                 }
                 CLIWrite("Phone\r\n"
                     "  BT PBOPEN    BT PBGET <offset>    BT PBCLOSE    BT AT <command>\r\n"
