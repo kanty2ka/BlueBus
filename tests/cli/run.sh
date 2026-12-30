@@ -11,6 +11,6 @@ gcc -std=gnu11 -O0 -g -I. -I"$src" -iquote "$src/lib" \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -no-pie \
     -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
     test.c "$out/utils.c" "$src"/ui/{cli,cli_diagnostics,cli_mba,cli_menu,mid,mid_menu,menu/menu_singleline}.c "$src"/lib/bt/*.c \
-    "$src"/lib/{bt,ibus,config,log,event,timer,char_queue,pcm51xx,locale,wm88xx}.c \
+    "$src"/handler/handler_bt.c "$src"/lib/{bt,ibus,config,log,event,timer,char_queue,pcm51xx,locale,wm88xx}.c \
     -lm -o "$out/test"
 "$out/test"

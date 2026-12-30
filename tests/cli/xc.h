@@ -18,4 +18,5 @@ REG struct PortG { uint16_t RG8; } PORTGbits;
 REG struct LatchB { uint16_t LATB7; } LATBbits;
 REG struct LatchE { uint16_t LATE0, LATE1, LATE2, LATE3, LATE4, LATE5; } LATEbits;
 REG struct LatchF { uint16_t LATF0, LATF1, LATF4, LATF5; } LATFbits;
+REG struct TrisF { uint16_t TRISF0; } TRISFbits;
 #undef REG

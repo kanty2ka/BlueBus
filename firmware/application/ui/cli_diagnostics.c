@@ -46,27 +46,64 @@ static uint8_t codecSeen, codecRate, codecMode;
 static uint8_t midQuery;
 static char midVersion[11];
 
-// Audio UART v2.06, 5.1.45 and 7.37. The optional TTS status has no
-// command ID. Observe it briefly without occupying the normal query slot.
-#define VOICE_WAIT_ACK 1
-#define VOICE_WAIT_STATUS 2
+// Microchip Audio UART v2.06, 5.1.17 and 5.1.45. Only these three fixed
+// requests are allowed. Never accept arbitrary utility arguments from USB.
+typedef struct {
+    const char *group;
+    const char *action;
+    uint8_t opcode, type, value;
+    const char *description;
+} PromptTest_t;
+
+static const PromptTest_t promptTests[] = {
+    {"VOICE", "TEST",   BM83_CMD_VOICE_PROMPT_IND,     0x01, 0x07, "Connected"},
+    {"VOICE", "DIRECT", BM83_CMD_BTM_UTILITY_FUNCTION, 0x02, 0x85, "VP_CONNECTED"},
+    {"TONE",  "TEST",   BM83_CMD_BTM_UTILITY_FUNCTION, 0x02, 0x03, "1 kHz, 100 ms"}
+};
+
+// Keep observing codec changes after the ACK, independently of other queries.
 #define VOICE_WINDOW_MS 3000
-static uint8_t voiceWaiting;
+static const PromptTest_t *voice;
+static enum { ACK_MISSING, ACK_ACCEPTED, ACK_REJECTED } voiceAck;
+static uint8_t voiceStatus, voiceCodec;
 static uint32_t voiceSentAt;
 
-uint8_t CLIVoiceTest(const CLI_t *cli)
+// BTProcess runs before CLIProcess. Exclude late replies even when the main
+// loop has not yet printed the end of the observation window.
+static uint8_t ObservingVoice(void)
 {
+    return voice && (uint32_t)(TimerGetMillis() - voiceSentAt) < VOICE_WINDOW_MS;
+}
+
+uint8_t CLIVoiceTest(const CLI_t *cli, const char *group, const char *action)
+{
+    const PromptTest_t *request = NULL;
+    uint8_t i;
+    for (i = 0; i < sizeof(promptTests) / sizeof(promptTests[0]); i++) {
+        if (!UtilsStricmp(group, promptTests[i].group) &&
+            !UtilsStricmp(action, promptTests[i].action)) {
+            request = &promptTests[i];
+            break;
+        }
+    }
+    if (!request) return 0;
     const char *blocked = UIDeviceActionBlocked(cli->bt, cli->ibus);
-    if (blocked || voiceWaiting) {
-        CLIWrite("BM83 VOICE: %s\r\n", blocked ? blocked : "test pending");
+    if (blocked || voice) {
+        CLIWrite("BM83 %s: %s\r\n", request->group, blocked ? blocked : "test pending");
         return CLI_ERROR_REPORTED;
     }
-    // Select stored source (01), Connected (07). Leave the language alone.
-    uint8_t cmd[] = {BM83_CMD_VOICE_PROMPT_IND, 0x01, 0x07};
-    voiceWaiting = VOICE_WAIT_ACK | VOICE_WAIT_STATUS;
+    voice = request;
+    voiceAck = ACK_MISSING;
+    voiceStatus = voiceCodec = 0;
     voiceSentAt = TimerGetMillis();
-    BM83SendCommand(cli->bt, cmd, sizeof(cmd));
-    CLIWrite("BM83 VOICE: sent 33 01 07 (Connected)\r\n");
+    if (voice->opcode == BM83_CMD_BTM_UTILITY_FUNCTION) {
+        BM83CommandBTMUtilityFunction(cli->bt, voice->type, voice->value);
+    } else {
+        uint8_t cmd[] = {voice->opcode, voice->type, voice->value};
+        BM83SendCommand(cli->bt, cmd, sizeof(cmd));
+    }
+    CLIWrite("BM83 %s: sent %02X %02X %02X (%s)\r\n", voice->group, voice->opcode,
+        voice->type, voice->value, voice->description);
     return CLI_REPLY_SENT;
 }
 
@@ -147,12 +184,17 @@ static void FinishQuery(BT_t *bt)
 // I-Bus traffic or prevent handling the next Bluetooth event.
 void CLIDiagnosticsProcess(BT_t *bt)
 {
-    if (voiceWaiting && (uint32_t)(TimerGetMillis() - voiceSentAt) >= VOICE_WINDOW_MS) {
+    if (voice && !ObservingVoice()) {
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
-        CLIWrite("BM83 VOICE: %s\r\n", (voiceWaiting & VOICE_WAIT_ACK) ?
-            "ACK 0x33 timeout" : "no 0x2A (optional)");
+        if (voiceAck == ACK_MISSING) {
+            CLIWrite("BM83 %s: ACK 0x%02X timeout\r\n", voice->group, voice->opcode);
+        } else if (voiceAck == ACK_ACCEPTED && !voiceStatus &&
+                   voice->opcode == BM83_CMD_VOICE_PROMPT_IND) {
+            CLIWrite("BM83 VOICE: no 0x2A (optional)\r\n");
+        }
+        CLIWrite("BM83 %s: done%s\r\n", voice->group, voiceCodec ? "" : " (no 0x2D)");
         EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
-        voiceWaiting = 0;
+        voice = NULL;
     }
     if (pending != NULL && (uint32_t)(TimerGetMillis() - sentAt) >= QUERY_TIMEOUT_MS) {
         if (midQuery) {
@@ -240,30 +282,33 @@ static void QueryReply(void *ctx, uint8_t *frame)
     static const char *const errors[] = {
         "OK", "disallowed", "unknown command", "invalid parameter", "busy", "memory full"
     };
-    if (pending == NULL && !voiceWaiting) {
+    uint8_t observing = ObservingVoice();
+    if (pending == NULL && !observing) {
         return;
     }
     // BM83Process has checked the UART header, full frame length and checksum.
     uint16_t length = (((uint16_t)frame[1] << 8) | frame[2]) - 1;
     uint8_t event = frame[BM83_OFFSET_EVENT_CODE];
     const uint8_t *d = frame + BM83_OFFSET_EVENT_DATA;
-    if ((voiceWaiting & VOICE_WAIT_ACK) && event == BM83_EVT_COMMAND_ACK &&
-        length == 2 && d[0] == BM83_CMD_VOICE_PROMPT_IND) {
+    if (observing && event == BM83_EVT_COMMAND_ACK && length == 2 && d[0] == voice->opcode) {
+        // 0x13 also controls connectability. An ACK identifies only the opcode.
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
-        CLIWrite("BM83 VOICE: ACK 0x33 = 0x%02X (%s)\r\n", d[1],
-            d[1] < 6 ? errors[d[1]] : "unknown status");
+        CLIWrite("BM83 %s: ACK 0x%02X = 0x%02X (%s)%s\r\n", voice->group, d[0], d[1],
+            d[1] < 6 ? errors[d[1]] : "unknown status",
+            voiceAck != ACK_MISSING ? " [multiple ACKs]" :
+            d[0] == BM83_CMD_BTM_UTILITY_FUNCTION ? " [opcode only]" : "");
         EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
-        voiceWaiting = d[1] ? 0 : (voiceWaiting & VOICE_WAIT_STATUS);
+        voiceAck = d[1] ? ACK_REJECTED : ACK_ACCEPTED;
         return;
     }
-    if ((voiceWaiting & VOICE_WAIT_STATUS) && event == BM83_EVT_REPORT_VOICE_PROMPT_STATUS) {
+    if (observing && event == BM83_EVT_REPORT_VOICE_PROMPT_STATUS) {
         EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
         if (length == 2) {
-            CLIWrite("BM83 VOICE: status 0x2A = 0x%02X (%s), reserved=0x%02X\r\n",
-                d[0], d[0] == 1 ? "Ready" : "reserved", d[1]);
-            voiceWaiting &= VOICE_WAIT_ACK;
+            CLIWrite("BM83 %s: status 0x2A = 0x%02X (%s), reserved=0x%02X\r\n",
+                voice->group, d[0], d[0] == 1 ? "Ready" : "reserved", d[1]);
+            voiceStatus = 1;
         } else {
-            CLIWrite("BM83 VOICE: 0x2A unexpected length %u\r\n", length);
+            CLIWrite("BM83 %s: 0x2A unexpected length %u\r\n", voice->group, length);
         }
         EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
         return;
@@ -332,11 +377,18 @@ static void RecordCodec(void *ctx, uint8_t *data)
     codecRate = data[0];
     codecMode = data[1];
     codecSeen = 1;
+    if (ObservingVoice()) {
+        voiceCodec = 1;
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_BEFORE, NULL);
+        CLIWrite("BM83 %s: 0x2D %s kHz (rate=%02X mode=%02X) S/PDIF=%s\r\n",
+            voice->group, CLILastCodecRate(), codecRate, codecMode, SPDIF_RST ? "enabled" : "reset");
+        EventTriggerCallback(UI_EVENT_CLI_WRITE_COMPLETE, NULL);
+    }
 }
 
 void CLIDiagnosticsInit(BT_t *bt)
 {
-    voiceWaiting = 0;
+    voice = NULL;
     pending = NULL;
     midQuery = 0;
     codecSeen = 0;

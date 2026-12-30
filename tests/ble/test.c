@@ -101,6 +101,8 @@ int main(void)
     command("AUDIO SYNC", NULL);
     command("AUDIO SYNC OK", NULL);
     command("BT VOICE TEST", NULL);
+    command("BT VOICE DIRECT", NULL);
+    command("BT TONE TEST", NULL);
     command("BT VERSION", NULL);
     command("GET AUDIO", NULL);
     command("GET KEY", NULL);

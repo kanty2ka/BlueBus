@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui/cli.h"
+#include "handler/handler_bt.h"
 #include "lib/bt.h"
 #include "lib/bt/bt_bm83.h"
 #include "lib/bt/bt_bc127.h"
@@ -21,6 +22,7 @@ static char output[8192];
 static uint8_t last[64], settings[2048];
 static unsigned eepromWrites, writes, acks, lastSize, syncs;
 static unsigned stopAdvertising, disconnectBLE, voiceCommands;
+static unsigned tones, directPrompts;
 static uint8_t lastEventAck;
 
 uint8_t EEPROMReadByte(uint32_t addr) { assert(addr < sizeof(settings)); return settings[addr]; }
@@ -57,6 +59,16 @@ void UARTSendData(UART_t *uart, uint8_t *frame, uint16_t length)
         if (frame[3] == 0x33) {
             assert(length == 7 && !memcmp(frame, "\xAA\x00\x03\x33\x01\x07\xC2", 7));
             voiceCommands++;
+        }
+        if (frame[3] == 0x13 && frame[4] == 0x02) {
+            assert(length == 7);
+            if (frame[5] == 0x03) {
+                assert(!memcmp(frame, "\xAA\x00\x03\x13\x02\x03\xE5", 7));
+                tones++;
+            } else {
+                assert(!memcmp(frame, "\xAA\x00\x03\x13\x02\x85\x63", 7));
+                directPrompts++;
+            }
         }
         if (frame[3] == 0x29 && length == 7 && frame[4] == 1 && frame[5] == 0) {
             stopAdvertising++;
@@ -126,7 +138,7 @@ static void versions(void)
 {
     command("vErSioN");
     expect("BlueBus Firmware: 1.4.43");
-    expect("Build: E39 CLI5 VOICE1");
+    expect("Build: E39 CLI5 VOICE2");
     assert(!writes);
     command("bt  VerSion");
     query(1, 8, 1);
@@ -731,6 +743,9 @@ static void voiceTest(void)
     reply(0x2A, 1, 0);
     expect("status 0x2A = 0x01 (Ready), reserved=0x00");
     assert(lastEventAck == 0x2A && writes == before + 1);
+    TimerCurrentMillis += 3000;
+    CLIProcess();
+    expect("done (no 0x2D)");
 
     // An independent version request must survive status-before-ACK.
     command("BT VERSION UART");
@@ -741,6 +756,10 @@ static void voiceTest(void)
     expect("ACK 0x33 = 0x03 (invalid parameter)");
     reply(0x18, 0, 2, 6);
     expect("UART: 02.06");
+    TimerCurrentMillis += 3000;
+    CLIProcess();
+    expect("BM83 VOICE: done");
+    assert(!strstr(output, "timeout"));
 
     TimerCurrentMillis = UINT32_MAX - 100;
     command("BT VOICE TEST");
@@ -762,6 +781,100 @@ static void voiceTest(void)
     assert(eepromWrites == changes && input == ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC));
     assert(ibus.txBufferReadIdx == ibus.txBufferWriteIdx && bt.bleState == BM83_BLE_READY);
     puts("Manual BM83 voice prompt, ACK, optional status and timeouts passed");
+}
+
+static void voiceComparisons(void)
+{
+    unsigned before = writes, changes = eepromWrites;
+    uint8_t phone = TEL_ON_V2, mute = TEL_MUTE_V2, amp = PAM_SHDN;
+    uint8_t input = ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC);
+    uint8_t previousVehicle = ibus.vehicleType;
+    ibus.vehicleType = IBUS_VEHICLE_TYPE_E38_E39_E52_E53;
+    ibus.ignitionStatus = IBUS_IGNITION_KLR;
+    reply(0x2D, 6, 4); // Music at 44.1 kHz.
+    assert(SPDIF_RST == 1);
+    command("BT TONE");
+    command("BT TONE DIRECT");
+    command("BT TONE TEST EXTRA");
+    command("BT VOICE DIRECT 85");
+    command("BT VOICE 0x85");
+    bt.scoStatus = BT_CALL_SCO_OPEN;
+    command("BT VOICE DIRECT");
+    expect("Phone busy");
+    bt.scoStatus = BT_CALL_SCO_CLOSE;
+    ibus.vehicleMoving = 1;
+    command("BT TONE TEST");
+    expect("Stop car first");
+    ibus.vehicleMoving = 0;
+    assert(!tones && !directPrompts && writes == before);
+
+    TimerCurrentMillis = UINT32_MAX - 100;
+    command("bt  tone TEST");
+    expect("BM83 TONE: sent 13 02 03 (1 kHz, 100 ms)");
+    command("BT VOICE DIRECT");
+    expect("test pending");
+    assert(tones == 1 && writes == before + 1 && SPDIF_RST == 1);
+    reply(0, 0x33, 0);
+    reply(0, 0x13);
+    injectBT((uint8_t[]){0, 0x13, 0}, 3, 1);
+    assert(!strstr(output, "ACK 0x"));
+    reply(0, 0x13, 0);
+    expect("BM83 TONE: ACK 0x13 = 0x00 (OK) [opcode only]");
+    assert(SPDIF_RST == 1);
+    // The existing E39 handler drives S/PDIF. The CLI only observes it.
+    reply(0x2D, 0, 7);
+    expect("0x2D 8 kHz (rate=00 mode=07) S/PDIF=reset");
+    assert(SPDIF_RST == 0);
+    reply(0x2D, 6, 4);
+    expect("0x2D 44.1 kHz (rate=06 mode=04) S/PDIF=enabled");
+    assert(SPDIF_RST == 1);
+    TimerCurrentMillis += 2999;
+    CLIProcess();
+    assert(!strstr(output, "done"));
+    TimerCurrentMillis++;
+    CLIProcess();
+    expect("BM83 TONE: done\r\n");
+
+    command("bT VoIcE DiReCt");
+    expect("BM83 VOICE: sent 13 02 85 (VP_CONNECTED)");
+    assert(directPrompts == 1 && writes == before + 2 && SPDIF_RST == 1);
+    reply(0x2A, 1, 0);
+    reply(0, 0x13, 0);
+    expect("status 0x2A = 0x01 (Ready)");
+    expect("ACK 0x13 = 0x00 (OK)");
+    reply(0x2D, 6, 8);
+    expect("0x2D 44.1 kHz (rate=06 mode=08) S/PDIF=enabled");
+    TimerCurrentMillis += 3000;
+    CLIProcess();
+    expect("BM83 VOICE: done\r\n");
+
+    command("BT TONE TEST");
+    reply(0, 0x13, 3);
+    expect("ACK 0x13 = 0x03 (invalid parameter)");
+    reply(0, 0x13, 0); // Same opcode can also be sent by connectability control.
+    expect("[multiple ACKs]");
+    TimerCurrentMillis += 3000;
+    CLIProcess();
+    expect("done (no 0x2D)");
+    assert(!strstr(output, "timeout"));
+    command("BT VOICE DIRECT");
+    reply(0, 0x33, 0);
+    TimerCurrentMillis += 3000;
+    reply(0, 0x13, 0); // Arrived after the deadline, before CLIProcess.
+    reply(0x2D, 6, 4);
+    CLIProcess();
+    expect("ACK 0x13 timeout");
+    expect("done (no 0x2D)");
+    output[0] = 0;
+    reply(0, 0x13, 0);
+    reply(0x2D, 6, 4);
+    assert(!*output && writes == before + 4 && tones == 2 && directPrompts == 2);
+    assert(phone == TEL_ON_V2 && mute == TEL_MUTE_V2 && amp == PAM_SHDN && SPDIF_RST == 1);
+    assert(eepromWrites == changes && input == ConfigGetSetting(CONFIG_SETTING_DSP_INPUT_SRC));
+    assert(ibus.txBufferReadIdx == ibus.txBufferWriteIdx && bt.bleState == BM83_BLE_READY);
+    ibus.ignitionStatus = IBUS_IGNITION_OFF;
+    ibus.vehicleType = previousVehicle;
+    puts("BM83 direct voice, tone, codec transitions and E39 S/PDIF observations passed");
 }
 
 static void countSync(void *ctx, uint8_t *data)
@@ -1050,6 +1163,9 @@ int main(void)
     settings[CONFIG_FIRMWARE_VERSION_MAJOR_ADDRESS] = 1;
     settings[CONFIG_FIRMWARE_VERSION_MINOR_ADDRESS] = 4;
     settings[CONFIG_FIRMWARE_VERSION_PATCH_ADDRESS] = 43;
+    // Match main.c registration order so the CLI sees the actual output latch.
+    HandlerContext_t context = {.bt = &bt, .ibus = &ibus};
+    EventRegisterCallback(BT_EVENT_DSP_STATUS, &HandlerBTBM83DSPStatus, &context);
     CLIInit(&usb, &bt, &ibus);
     command("HELP");
     expect("MENU - USB menu");
@@ -1057,6 +1173,8 @@ int main(void)
     expect("BT BLE MBA ON/CONNECT/OFF/STAT");
     expect("BT VERSION");
     expect("BT VOICE TEST");
+    expect("BT VOICE DIRECT");
+    expect("BT TONE TEST");
     expect("GET KEY");
     command("GET");
     expect("Command not found");
@@ -1074,13 +1192,18 @@ int main(void)
     status();
     snapshots();
     voiceTest();
+    voiceComparisons();
     audioSync();
     assert(eepromWrites == 1); // only our explicit ConfigSetSetting in snapshots()
     consoleMenu();
     bt.type = BT_BTM_TYPE_BC127;
     unsigned before = writes;
     command("HELP");
-    assert(!strstr(output, "BT VOICE TEST"));
+    assert(!strstr(output, "BT VOICE") && !strstr(output, "BT TONE"));
+    command("BT TONE TEST");
+    expect("Command not found");
+    command("BT VOICE DIRECT");
+    expect("Command not found");
     command("BT VOICE TEST");
     expect("Command not found");
     assert(writes == before);
@@ -1088,6 +1211,6 @@ int main(void)
     assert(lastSize == 8 && !memcmp(last, "VERSION", 7) && last[7] == BC127_MSG_END_CHAR);
     puts("USB CLI, PuTTY menu and BM83 diagnostics passed");
     midTests();
-    assert(voiceCommands == 4);
+    assert(voiceCommands == 4 && directPrompts == 2 && tones == 2);
     return 0;
 }
